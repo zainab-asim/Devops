@@ -198,8 +198,6 @@ aws ecr delete-repository --repository-name devsecops-frontend --force --region 
 
 | Name | Role / Area of Ownership | Key Deliverables |
 | :--- | :--- | :--- |
-| **Zainab Asim** | Team Lead & Pipeline Architect | Backend API, 12-Stage CI/CD GitHub Actions, ECR Immutability |
-| **Member 2** | Frontend & Containerization | React SPA, Nginx configuration, Multi-stage Dockerfiles |
-| **Member 3** | Cloud Infrastructure & Networking | CloudFormation VPC, ALB, ASG, Launch Template, Security Groups |
-| **Member 4** | DevSecOps Security & Compliance | Gitleaks, Snyk, Trivy, Dependabot, `SECURITY.md` |
-| **Member 5** | Reliability, Testing & Observability| Smoke test script, Auto-rollback, CloudWatch Dashboard & Alarms |
+| **Zainab Asim** | Team Lead & Pipeline Architect | Backend API, 12-Stage CI/CD GitHub Actions, ECR Immutability, SonarCloud |
+| **Muhammad Zain Aslam** | Frontend & Containerization | React SPA, Nginx configuration, Multi-stage Dockerfiles, Docker Compose |
+| **Waleed Ahmad** | Cloud Infrastructure & Automation | CloudFormation VPC, ALB, ASG, Launch Template, Smoke Test & Rollback Scripts |

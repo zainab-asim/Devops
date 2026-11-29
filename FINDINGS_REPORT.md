@@ -10,11 +10,9 @@
 
 | Member Name | Roll Number | Primary Assigned Responsibilities | Traceable Contributions |
 | :--- | :--- | :--- | :--- |
-| **Zainab Asim** | (Lead) | Microservices backend, pipeline architecture, ECR setup | Backend API, Jest tests, Dockerfile, CI/CD pipeline |
-| **Group Member 2** | (Member) | Frontend UI, containerization, nginx reverse proxy | React dashboard, Vite config, frontend Dockerfile & tests |
-| **Group Member 3** | (Member) | AWS Cloud infrastructure, VPC, ALB, ASG & Launch Template | CloudFormation template, AWS CLI scripts, network design |
-| **Group Member 4** | (Member) | DevSecOps security hardening, Snyk, Gitleaks, Trivy | `.gitleaks.toml`, `SECURITY.md`, Trivy & Snyk gates |
-| **Group Member 5** | (Member) | Observability, CloudWatch dashboards, alarms, smoke test | `scripts/smoke-test.sh`, `scripts/rollback.sh`, load testing |
+| **Zainab Asim** | (Lead) | Microservices backend, 12-stage CI/CD pipeline, ECR immutability | Express REST API, Jest tests, Dockerfile, GitHub Actions CI/CD, SonarCloud |
+| **Muhammad Zain Aslam** | (Member) | Frontend UI, containerization, unprivileged reverse proxy, compose | React + Vite dashboard, Vitest suite, Nginx reverse proxy, Docker Compose (local & prod) |
+| **Waleed Ahmad** | (Member) | AWS Cloud infrastructure, VPC, ALB, ASG, shell automation, monitoring | CloudFormation Multi-AZ stack, AWS CLI scripts, smoke test & rollback scripts, CloudWatch & alarms |
 
 *Note: Rotating reviews, pull requests, and multi-stage testing were shared collaboratively across all members.*
 
