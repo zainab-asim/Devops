@@ -1,0 +1,60 @@
+name: Manual Rollback Workflow
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_image_tag:
+        description: 'Target Image Tag to Roll Back to (e.g., v1.0.0 or commit SHA)'
+        required: true
+        default: 'v1.0.0'
+      asg_name:
+        description: 'Auto Scaling Group Name'
+        required: false
+        default: 'devsecops-asg'
+      reason:
+        description: 'Reason for manual rollback'
+        required: false
+        default: 'Manual operator rollback trigger'
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  AWS_REGION: us-east-1
+
+jobs:
+  execute-rollback:
+    name: "Execute Rolling Rollback to Specified Tag"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Configure AWS Credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOYMENT_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+        continue-on-error: true
+
+      - name: Run Rollback Engine
+        env:
+          ASG_NAME: ${{ github.event.inputs.asg_name }}
+          TARGET_IMAGE_TAG: ${{ github.event.inputs.target_image_tag }}
+        run: |
+          echo "======================================================================"
+          echo "Initiating manual rollback to: ${{ github.event.inputs.target_image_tag }}"
+          echo "Reason: ${{ github.event.inputs.reason }}"
+          echo "Operator: ${{ github.actor }}"
+          echo "======================================================================"
+          chmod +x scripts/rollback.sh
+          ./scripts/rollback.sh "${{ github.event.inputs.target_image_tag }}"
+
+      - name: Post-Rollback Verification Smoke Test
+        env:
+          SMOKE_TEST_URL: ${{ secrets.ALB_DNS_NAME || 'http://localhost' }}
+          AUTO_ROLLBACK: 'false'
+        run: |
+          chmod +x scripts/smoke-test.sh
+          ./scripts/smoke-test.sh "$SMOKE_TEST_URL" 6 10

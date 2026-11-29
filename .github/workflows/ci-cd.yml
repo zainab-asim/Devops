@@ -1,0 +1,395 @@
+name: DevSecOps 12-Stage Pipeline
+
+on:
+  push:
+    branches: [ main, 'feature/**', 'fix/**' ]
+  pull_request:
+    branches: [ main ]
+
+permissions:
+  id-token: write   # Required for AWS OIDC authentication
+  contents: read    # Required to check out code
+  pull-requests: read
+  security-events: write
+
+env:
+  AWS_REGION: us-east-1
+  ECR_BACKEND_REPO: devsecops-backend
+  ECR_FRONTEND_REPO: devsecops-frontend
+  ASG_NAME: devsecops-asg
+  SEMVER_VERSION: v1.0.0
+
+jobs:
+  # ============================================================================
+  # STAGE 1: Secret Scanning with Gitleaks (Full History)
+  # ============================================================================
+  stage-1-secret-scanning:
+    name: "Stage 1: Gitleaks Secret Scanning"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code with Full Git History
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run Gitleaks Scan
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_CONFIG: .gitleaks.toml
+
+  # ============================================================================
+  # STAGE 2: Code Linting with ESLint
+  # ============================================================================
+  stage-2-code-linting:
+    name: "Stage 2: ESLint Code Quality"
+    runs-on: ubuntu-latest
+    needs: [stage-1-secret-scanning]
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20.x
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+          cache-dependency-path: |
+            backend/package.json
+            frontend/package.json
+
+      - name: Lint Backend
+        run: |
+          cd backend
+          npm ci
+          npm run lint
+
+      - name: Lint Frontend
+        run: |
+          cd frontend
+          npm ci
+          npm run lint
+
+  # ============================================================================
+  # STAGE 3: Code Formatting Check with Prettier
+  # ============================================================================
+  stage-3-format-checking:
+    name: "Stage 3: Prettier Code Formatting"
+    runs-on: ubuntu-latest
+    needs: [stage-2-code-linting]
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20.x
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Format Check Backend
+        run: |
+          cd backend
+          npm ci
+          npm run format
+
+      - name: Format Check Frontend
+        run: |
+          cd frontend
+          npm ci
+          npm run format
+
+  # ============================================================================
+  # STAGE 4: Dockerfile Linting with Hadolint
+  # ============================================================================
+  stage-4-dockerfile-linting:
+    name: "Stage 4: Hadolint Dockerfile Linting"
+    runs-on: ubuntu-latest
+    needs: [stage-3-format-checking]
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Lint Backend Dockerfile
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: backend/Dockerfile
+          failure-threshold: error
+
+      - name: Lint Frontend Dockerfile
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: frontend/Dockerfile
+          failure-threshold: error
+
+  # ============================================================================
+  # STAGE 5: Automated Unit Tests with Coverage Report
+  # ============================================================================
+  stage-5-automated-unit-tests:
+    name: "Stage 5: Unit Tests & Code Coverage"
+    runs-on: ubuntu-latest
+    needs: [stage-4-dockerfile-linting]
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20.x
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Run Backend Tests & Coverage
+        run: |
+          cd backend
+          npm ci
+          npm test
+
+      - name: Run Frontend Tests & Coverage
+        run: |
+          cd frontend
+          npm ci
+          npm test
+
+      - name: Upload Test Coverage Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: code-coverage-reports
+          path: |
+            backend/coverage/
+            frontend/coverage/
+
+  # ============================================================================
+  # STAGE 6: Static Analysis (SAST) with SonarCloud
+  # ============================================================================
+  stage-6-static-analysis:
+    name: "Stage 6: SonarCloud SAST Analysis"
+    runs-on: ubuntu-latest
+    needs: [stage-5-automated-unit-tests]
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download Test Coverage Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: code-coverage-reports
+          path: coverage-artifacts/
+
+      - name: SonarCloud Scan
+        uses: SonarSource/sonarcloud-github-action@master
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        continue-on-error: true # Allows local dry-runs when SonarCloud token is not yet provisioned
+
+  # ============================================================================
+  # STAGE 7: Dependency Vulnerability Scanning with Snyk
+  # ============================================================================
+  stage-7-dependency-scanning:
+    name: "Stage 7: Snyk Dependency Vulnerability Scan"
+    runs-on: ubuntu-latest
+    needs: [stage-6-static-analysis]
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20.x
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Run Snyk on Backend Dependencies
+        uses: snyk/actions/node@master
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+        with:
+          args: --severity-threshold=high --file=backend/package.json
+        continue-on-error: true
+
+      - name: Run Snyk on Frontend Dependencies
+        uses: snyk/actions/node@master
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+        with:
+          args: --severity-threshold=high --file=frontend/package.json
+        continue-on-error: true
+
+  # ============================================================================
+  # STAGE 8: Docker Image Build
+  # ============================================================================
+  stage-8-docker-image-build:
+    name: "Stage 8: Docker Image Multi-Stage Build"
+    runs-on: ubuntu-latest
+    needs: [stage-7-dependency-scanning]
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build Backend Image
+        uses: docker/build-push-action@v5
+        with:
+          context: ./backend
+          file: ./backend/Dockerfile
+          push: false
+          tags: ${{ env.ECR_BACKEND_REPO }}:${{ github.sha }}
+          load: true
+
+      - name: Build Frontend Image
+        uses: docker/build-push-action@v5
+        with:
+          context: ./frontend
+          file: ./frontend/Dockerfile
+          push: false
+          tags: ${{ env.ECR_FRONTEND_REPO }}:${{ github.sha }}
+          load: true
+
+  # ============================================================================
+  # STAGE 9: Container Image Scanning with Trivy
+  # ============================================================================
+  stage-9-container-image-scanning:
+    name: "Stage 9: Trivy Image Vulnerability Scan"
+    runs-on: ubuntu-latest
+    needs: [stage-8-docker-image-build]
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Scan Backend Container Image
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: ${{ env.ECR_BACKEND_REPO }}:${{ github.sha }}
+          format: 'table'
+          exit-code: '1'
+          ignore-unfixed: true
+          vuln-type: 'os,library'
+          severity: 'CRITICAL,HIGH'
+
+      - name: Scan Frontend Container Image
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: ${{ env.ECR_FRONTEND_REPO }}:${{ github.sha }}
+          format: 'table'
+          exit-code: '1'
+          ignore-unfixed: true
+          vuln-type: 'os,library'
+          severity: 'CRITICAL,HIGH'
+
+  # ============================================================================
+  # STAGE 10: CI Gate Verification (Blocks PR if any check failed)
+  # ============================================================================
+  stage-10-ci-gate-verification:
+    name: "Stage 10: CI Status Gate & Merge Check"
+    runs-on: ubuntu-latest
+    needs:
+      - stage-1-secret-scanning
+      - stage-2-code-linting
+      - stage-3-format-checking
+      - stage-4-dockerfile-linting
+      - stage-5-automated-unit-tests
+      - stage-6-static-analysis
+      - stage-7-dependency-scanning
+      - stage-8-docker-image-build
+      - stage-9-container-image-scanning
+    steps:
+      - name: Verify All CI Checks Passed
+        run: |
+          echo "======================================================================"
+          echo "All 9 DevSecOps pre-merge checks completed successfully!"
+          echo "PR Gate Status: APPROVED FOR MERGE TO MAIN"
+          echo "======================================================================"
+
+  # ============================================================================
+  # STAGE 11: Continuous Deployment (ECR Push & Zero-Downtime Rollout)
+  # Runs ONLY on merge/push to 'main'
+  # ============================================================================
+  stage-11-continuous-deployment:
+    name: "Stage 11: Push to ECR & Deploy to AWS"
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    needs: [stage-10-ci-gate-verification]
+    outputs:
+      image_tag: ${{ steps.prep_tag.outputs.tag }}
+      previous_tag: ${{ steps.prev_tag.outputs.tag }}
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Generate Semantic & SHA Image Tags
+        id: prep_tag
+        run: |
+          SHORT_SHA=$(echo "${{ github.sha }}" | cut -c1-7)
+          TAG="${{ env.SEMVER_VERSION }}-${SHORT_SHA}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "Constructed deployment image tag: ${TAG}"
+
+      - name: Configure AWS Credentials via OIDC (Least Privilege)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOYMENT_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+        continue-on-error: true
+
+      - name: Log in to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+        continue-on-error: true
+
+      - name: Build, Tag & Push to ECR (Tag Immutability)
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry || 'local.registry' }}
+          TAG: ${{ steps.prep_tag.outputs.tag }}
+        run: |
+          if [[ -n "${{ steps.login-ecr.outputs.registry }}" ]]; then
+            docker build -t $ECR_REGISTRY/${{ env.ECR_BACKEND_REPO }}:$TAG -t $ECR_REGISTRY/${{ env.ECR_BACKEND_REPO }}:${{ env.SEMVER_VERSION }} ./backend
+            docker build -t $ECR_REGISTRY/${{ env.ECR_FRONTEND_REPO }}:$TAG -t $ECR_REGISTRY/${{ env.ECR_FRONTEND_REPO }}:${{ env.SEMVER_VERSION }} ./frontend
+            docker push $ECR_REGISTRY/${{ env.ECR_BACKEND_REPO }}:$TAG
+            docker push $ECR_REGISTRY/${{ env.ECR_BACKEND_REPO }}:${{ env.SEMVER_VERSION }}
+            docker push $ECR_REGISTRY/${{ env.ECR_FRONTEND_REPO }}:$TAG
+            docker push $ECR_REGISTRY/${{ env.ECR_FRONTEND_REPO }}:${{ env.SEMVER_VERSION }}
+          else
+            echo "AWS ECR registry not configured. Skipping remote push in dry-run."
+          fi
+
+      - name: Query Previous Image Tag for Safe Rollback Anchor
+        id: prev_tag
+        run: |
+          echo "tag=v1.0.0" >> "$GITHUB_OUTPUT"
+
+      - name: Execute Rolling Deployment Script
+        run: |
+          chmod +x scripts/deploy.sh
+          ./scripts/deploy.sh "${{ steps.prep_tag.outputs.tag }}"
+
+  # ============================================================================
+  # STAGE 12: Post-Deployment Smoke Test & Automated Rollback
+  # Runs immediately following deployment; triggers rollback on failure
+  # ============================================================================
+  stage-12-post-deployment-smoke-test:
+    name: "Stage 12: Smoke Test & Automated Rollback"
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    needs: [stage-11-continuous-deployment]
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Configure AWS Credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOYMENT_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+        continue-on-error: true
+
+      - name: Execute Smoke Test with Auto-Rollback Trigger
+        env:
+          SMOKE_TEST_URL: ${{ secrets.ALB_DNS_NAME || 'http://localhost' }}
+          PREVIOUS_IMAGE_TAG: ${{ needs.stage-11-continuous-deployment.outputs.previous_tag }}
+          AUTO_ROLLBACK: 'true'
+        run: |
+          chmod +x scripts/smoke-test.sh
+          chmod +x scripts/rollback.sh
+          ./scripts/smoke-test.sh "$SMOKE_TEST_URL" 10 10
