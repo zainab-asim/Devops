@@ -28,7 +28,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Code with Full Git History
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -47,7 +47,7 @@ jobs:
     needs: [stage-1-secret-scanning]
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Node.js 20.x
         uses: actions/setup-node@v4
@@ -79,7 +79,7 @@ jobs:
     needs: [stage-2-code-linting]
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Node.js 20.x
         uses: actions/setup-node@v4
@@ -107,7 +107,7 @@ jobs:
     needs: [stage-3-format-checking]
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Lint Backend Dockerfile
         uses: hadolint/hadolint-action@v3.1.0
@@ -130,7 +130,7 @@ jobs:
     needs: [stage-4-dockerfile-linting]
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Node.js 20.x
         uses: actions/setup-node@v4
@@ -166,7 +166,7 @@ jobs:
     needs: [stage-5-automated-unit-tests]
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -192,7 +192,7 @@ jobs:
     needs: [stage-6-static-analysis]
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Node.js 20.x
         uses: actions/setup-node@v4
@@ -224,7 +224,7 @@ jobs:
     needs: [stage-7-dependency-scanning]
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -256,7 +256,7 @@ jobs:
     needs: [stage-8-docker-image-build]
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Scan Backend Container Image
         uses: aquasecurity/trivy-action@master
@@ -316,7 +316,7 @@ jobs:
       previous_tag: ${{ steps.prev_tag.outputs.tag }}
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Generate Semantic & SHA Image Tags
         id: prep_tag
@@ -375,7 +375,7 @@ jobs:
     needs: [stage-11-continuous-deployment]
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Configure AWS Credentials via OIDC
         uses: aws-actions/configure-aws-credentials@v4
