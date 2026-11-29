@@ -1,0 +1,17 @@
+title = "DevSecOps Gitleaks Configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Global allowlists for non-secret test data"
+paths = [
+  '''tests/''',
+  '''package-lock\.json''',
+  '''scripts/simulate-failure\.sh'''
+]
+regexes = [
+  '''postgres_secure_password''',
+  '''example-token''',
+  '''gho_dummy_token_for_docs'''
+]

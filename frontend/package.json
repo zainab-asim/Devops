@@ -1,0 +1,36 @@
+{
+  "name": "devsecops-frontend",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "vitest run --coverage",
+    "lint": "eslint src --ext .js,.jsx",
+    "format": "prettier --check \"src/**/*.{js,jsx,css}\"",
+    "format:fix": "prettier --write \"src/**/*.{js,jsx,css}\""
+  },
+  "dependencies": {
+    "lucide-react": "^0.468.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@testing-library/jest-dom": "^6.6.3",
+    "@testing-library/react": "^16.1.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "@vitest/coverage-v8": "^2.1.8",
+    "eslint": "^8.57.1",
+    "eslint-plugin-react": "^7.37.2",
+    "eslint-plugin-react-hooks": "^5.1.0",
+    "jsdom": "^25.0.1",
+    "prettier": "^3.4.2",
+    "vite": "^6.0.3",
+    "vitest": "^2.1.8"
+  },
+  "optionalDependencies": {
+    "@rollup/wasm-node": "^4.69.0"
+  }
+}
