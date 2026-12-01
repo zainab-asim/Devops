@@ -11,7 +11,6 @@ set -euo pipefail
 TARGET_TAG="${1:-${PREVIOUS_IMAGE_TAG:-}}"
 AWS_REGION="${AWS_REGION:-us-east-1}"
 ASG_NAME="${ASG_NAME:-devsecops-asg}"
-ECR_REGISTRY="${ECR_REGISTRY:-}"
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
