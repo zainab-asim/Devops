@@ -424,7 +424,7 @@ jobs:
             ./scripts/smoke-test.sh "$ALB_URL" 10 10
           else
             echo "ALB_DNS_NAME secret not configured; verifying containerized stack locally via Docker Compose..."
-            docker compose up -d --build
             trap 'docker compose down -v' EXIT
+            docker compose up -d --build || { docker compose logs; exit 1; }
             ./scripts/smoke-test.sh "http://localhost:8080" 15 4
           fi
