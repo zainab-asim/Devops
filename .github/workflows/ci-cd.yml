@@ -306,7 +306,7 @@ jobs:
           input: /tmp/docker-images/backend.tar
           format: 'table'
           exit-code: '1'
-          ignore-unfixed: true
+          ignore-unfixed: false
           vuln-type: 'os,library'
           severity: 'CRITICAL,HIGH'
 
@@ -316,7 +316,7 @@ jobs:
           input: /tmp/docker-images/frontend.tar
           format: 'table'
           exit-code: '1'
-          ignore-unfixed: true
+          ignore-unfixed: false
           vuln-type: 'os,library'
           severity: 'CRITICAL,HIGH'
 
