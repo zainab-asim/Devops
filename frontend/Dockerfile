@@ -14,13 +14,17 @@ FROM nginxinc/nginx-unprivileged:1.31.7-alpine3.24-slim AS runner
 
 WORKDIR /usr/share/nginx/html
 
+# Apply Alpine OS security patches (requires root briefly, then drop back to nginx)
+USER root
+RUN apk upgrade --no-cache
+
 # Copy custom nginx configuration
 COPY --chown=nginx:nginx nginx.conf /etc/nginx/conf.d/default.conf
 
 # Copy compiled static assets from builder stage
 COPY --from=builder --chown=nginx:nginx /app/dist ./
 
-# Runs as non-root user 'nginx' (UID 101) by default in nginx-unprivileged
+# Drop back to unprivileged non-root user 'nginx' (UID 101)
 USER nginx
 
 EXPOSE 8080
