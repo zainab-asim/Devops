@@ -1,5 +1,5 @@
 # Stage 1: Build static assets
-FROM node:20.18.0-alpine3.20 AS builder
+FROM node:20.20.2-alpine3.23 AS builder
 
 WORKDIR /app
 
@@ -10,7 +10,7 @@ COPY . ./
 RUN npm run build
 
 # Stage 2: Unprivileged Nginx Server
-FROM nginxinc/nginx-unprivileged:1.27.2-alpine-slim AS runner
+FROM nginxinc/nginx-unprivileged:1.31.7-alpine3.24-slim AS runner
 
 WORKDIR /usr/share/nginx/html
 

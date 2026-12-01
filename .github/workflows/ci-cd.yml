@@ -70,6 +70,10 @@ jobs:
           npm ci
           npm run lint
 
+      - name: Lint Shell Scripts with ShellCheck
+        run: |
+          shellcheck -x scripts/*.sh infrastructure/aws-cli/*.sh
+
   # ============================================================================
   # STAGE 3: Code Formatting Check with Prettier
   # ============================================================================
@@ -199,6 +203,11 @@ jobs:
         with:
           node-version: 20
 
+      - name: Run npm Production Dependency Audit (High/Critical Gate)
+        run: |
+          cd backend && npm audit --omit=dev --audit-level=high
+          cd ../frontend && npm audit --omit=dev --audit-level=high
+
       - name: Run Snyk on Backend Dependencies
         uses: snyk/actions/node@master
         env:
@@ -247,6 +256,19 @@ jobs:
           tags: ${{ env.ECR_FRONTEND_REPO }}:${{ github.sha }}
           load: true
 
+      - name: Export Docker Images for Trivy Scan
+        run: |
+          mkdir -p /tmp/docker-images
+          docker save -o /tmp/docker-images/backend.tar ${{ env.ECR_BACKEND_REPO }}:${{ github.sha }}
+          docker save -o /tmp/docker-images/frontend.tar ${{ env.ECR_FRONTEND_REPO }}:${{ github.sha }}
+
+      - name: Upload Built Image Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: docker-images
+          path: /tmp/docker-images/*.tar
+          retention-days: 1
+
   # ============================================================================
   # STAGE 9: Container Image Scanning with Trivy
   # ============================================================================
@@ -258,10 +280,16 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@v4
 
+      - name: Download Built Image Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: docker-images
+          path: /tmp/docker-images
+
       - name: Scan Backend Container Image
         uses: aquasecurity/trivy-action@master
         with:
-          image-ref: ${{ env.ECR_BACKEND_REPO }}:${{ github.sha }}
+          input: /tmp/docker-images/backend.tar
           format: 'table'
           exit-code: '1'
           ignore-unfixed: true
@@ -271,7 +299,7 @@ jobs:
       - name: Scan Frontend Container Image
         uses: aquasecurity/trivy-action@master
         with:
-          image-ref: ${{ env.ECR_FRONTEND_REPO }}:${{ github.sha }}
+          input: /tmp/docker-images/frontend.tar
           format: 'table'
           exit-code: '1'
           ignore-unfixed: true
@@ -386,10 +414,17 @@ jobs:
 
       - name: Execute Smoke Test with Auto-Rollback Trigger
         env:
-          SMOKE_TEST_URL: ${{ secrets.ALB_DNS_NAME || 'http://localhost' }}
+          ALB_URL: ${{ secrets.ALB_DNS_NAME }}
           PREVIOUS_IMAGE_TAG: ${{ needs.stage-11-continuous-deployment.outputs.previous_tag }}
           AUTO_ROLLBACK: 'true'
         run: |
           chmod +x scripts/smoke-test.sh
           chmod +x scripts/rollback.sh
-          ./scripts/smoke-test.sh "$SMOKE_TEST_URL" 10 10
+          if [[ -n "$ALB_URL" ]]; then
+            ./scripts/smoke-test.sh "$ALB_URL" 10 10
+          else
+            echo "ALB_DNS_NAME secret not configured; verifying containerized stack locally via Docker Compose..."
+            docker compose up -d --build
+            trap 'docker compose down -v' EXIT
+            ./scripts/smoke-test.sh "http://localhost:8080" 15 4
+          fi
