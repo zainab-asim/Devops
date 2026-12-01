@@ -201,3 +201,8 @@ aws ecr delete-repository --repository-name devsecops-frontend --force --region 
 | **Zainab Asim** | Team Lead & Pipeline Architect | Backend API, 12-Stage CI/CD GitHub Actions, ECR Immutability, SonarCloud |
 | **Muhammad Zain Aslam** | Frontend & Containerization | React SPA, Nginx configuration, Multi-stage Dockerfiles, Docker Compose |
 | **Waleed Ahmad** | Cloud Infrastructure & Automation | CloudFormation VPC, ALB, ASG, Launch Template, Smoke Test & Rollback Scripts |
+
+---
+
+## 11. Evaluation & Demo Runbook
+For step-by-step AWS OIDC setup, ECR creation, k6 load testing, SSM Session Manager access, and submission proof instructions, see [`EVALUATION_CHECKLIST.md`](EVALUATION_CHECKLIST.md).
