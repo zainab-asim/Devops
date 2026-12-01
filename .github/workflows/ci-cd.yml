@@ -217,7 +217,6 @@ jobs:
           SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
         with:
           args: --severity-threshold=high --file=backend/package.json
-        continue-on-error: true
 
       - name: Run Snyk on Frontend Dependencies
         uses: snyk/actions/node@master
@@ -225,7 +224,6 @@ jobs:
           SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
         with:
           args: --severity-threshold=high --file=frontend/package.json
-        continue-on-error: true
 
   # ============================================================================
   # STAGE 8: Docker Image Build
