@@ -1,6 +1,12 @@
 const db = require('../src/db');
 
 describe('Database Module Unit Tests', () => {
+  afterEach(() => {
+    db.setPool(null);
+    delete process.env.DB_HOST;
+    delete process.env.DATABASE_URL;
+  });
+
   it('should generate incremental IDs', () => {
     const id1 = db.getNextId();
     const id2 = db.getNextId();
@@ -30,13 +36,29 @@ describe('Database Module Unit Tests', () => {
     expect(health.status).toBe('healthy');
     expect(health.storage).toBe('postgresql');
     expect(health.connected).toBe(true);
+  });
 
-    db.setPool(null);
+  it('should return degraded health if pool query fails', async () => {
+    const mockPool = {
+      query: jest.fn().mockRejectedValue(new Error('Connection refused')),
+      on: jest.fn(),
+    };
+    db.setPool(mockPool);
+
+    const health = await db.getHealth();
+    expect(health.status).toBe('degraded');
+    expect(health.storage).toBe('postgresql');
+    expect(health.connected).toBe(false);
+    expect(health.error).toBe('Connection refused');
   });
 
   it('should return null on query if pool is null', async () => {
     db.setPool(null);
     const res = await db.query('SELECT 1');
     expect(res).toBeNull();
+  });
+
+  it('should initialize database cleanly in memory mode without DB env vars', async () => {
+    await expect(db.initializeDatabase()).resolves.toBeUndefined();
   });
 });

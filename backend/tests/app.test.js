@@ -197,4 +197,85 @@ describe('DevSecOps Backend API Test Suite', () => {
       expect(res.body.error).toBe('Route not found');
     });
   });
+
+  describe('PostgreSQL Query Path Integration (Mocked Pool)', () => {
+    afterEach(() => {
+      db.setPool(null);
+    });
+
+    it('should fetch all tasks from PostgreSQL when pool is active', async () => {
+      const rows = [
+        {
+          id: 10,
+          title: 'PG Task',
+          description: 'Stored in Postgres',
+          status: 'todo',
+          priority: 'high',
+        },
+      ];
+      db.setPool({
+        query: jest.fn().mockResolvedValue({ rows }),
+        on: jest.fn(),
+      });
+
+      const res = await request(app).get('/api/tasks');
+      expect(res.status).toBe(200);
+      expect(res.body.count).toBe(1);
+      expect(res.body.data[0].title).toBe('PG Task');
+    });
+
+    it('should fetch single task by ID from PostgreSQL and return 404 when empty', async () => {
+      const mockQuery = jest
+        .fn()
+        .mockResolvedValueOnce({ rows: [{ id: 10, title: 'Found PG' }] })
+        .mockResolvedValueOnce({ rows: [] });
+      db.setPool({ query: mockQuery, on: jest.fn() });
+
+      const found = await request(app).get('/api/tasks/10');
+      expect(found.status).toBe(200);
+      expect(found.body.data.title).toBe('Found PG');
+
+      const missing = await request(app).get('/api/tasks/99');
+      expect(missing.status).toBe(404);
+    });
+
+    it('should create, update, and delete task via PostgreSQL pool', async () => {
+      const mockQuery = jest
+        .fn()
+        .mockResolvedValueOnce({
+          rows: [{ id: 11, title: 'Created PG', status: 'todo' }],
+        })
+        .mockResolvedValueOnce({
+          rows: [{ id: 11, title: 'Updated PG', status: 'completed' }],
+        })
+        .mockResolvedValueOnce({ rows: [{ id: 11 }] });
+      db.setPool({ query: mockQuery, on: jest.fn() });
+
+      const created = await request(app)
+        .post('/api/tasks')
+        .send({ title: 'Created PG', priority: 'high' });
+      expect(created.status).toBe(201);
+
+      const updated = await request(app)
+        .put('/api/tasks/11')
+        .send({ title: 'Updated PG', status: 'completed' });
+      expect(updated.status).toBe(200);
+      expect(updated.body.data.status).toBe('completed');
+
+      const deleted = await request(app).delete('/api/tasks/11');
+      expect(deleted.status).toBe(200);
+    });
+
+    it('should handle database query exceptions with 500 error', async () => {
+      db.setPool({
+        query: jest.fn().mockRejectedValue(new Error('DB failure')),
+        on: jest.fn(),
+      });
+
+      const res = await request(app).get('/api/tasks');
+      expect(res.status).toBe(500);
+      expect(res.body.success).toBe(false);
+      expect(res.body.error).toBe('DB failure');
+    });
+  });
 });
