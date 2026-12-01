@@ -2,9 +2,11 @@ name: DevSecOps 12-Stage Pipeline
 
 on:
   push:
-    branches: [ main, 'feature/**', 'fix/**' ]
+    branches: [main]
   pull_request:
-    branches: [ main ]
+    branches: [main]
+    types: [opened, synchronize, reopened]
+
 
 permissions:
   id-token: write   # Required for AWS OIDC authentication
