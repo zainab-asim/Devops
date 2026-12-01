@@ -6,18 +6,13 @@ WORKDIR /app
 COPY package*.json ./
 RUN npm ci --omit=dev
 
-# Stage 2: Minimal Production Runtime
-FROM node:20.20.2-alpine3.23 AS runner
+# Stage 2: Unpatched runtime image for Trivy security gate failure demo
+FROM node:20.18.0-alpine3.20 AS runner
 
 WORKDIR /app
 
 ENV NODE_ENV=production
 ENV PORT=5000
-
-# Harden runtime image: apply OS security patches and remove package managers not needed at runtime
-RUN apk upgrade --no-cache && \
-    rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
-           /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /opt/yarn*
 
 # Copy production dependencies from builder stage
 COPY --from=builder --chown=node:node /app/node_modules ./node_modules
