@@ -526,10 +526,27 @@ jobs:
         env:
           ALB_URL: ${{ secrets.ALB_DNS_NAME }}
           AUTO_ROLLBACK: 'false'
+          EXPECTED_IMAGE_TAG: ${{ needs.stage-11-continuous-deployment.outputs.image_tag }}
+          PREVIOUS_IMAGE_TAG: ${{ needs.stage-11-continuous-deployment.outputs.previous_tag }}
+          ROLLBACK_DRILL_FROM: ${{ vars.CLOUDPULSE_ROLLBACK_DRILL_FROM }}
         run: |
           set -euo pipefail
           : "${ALB_URL:?ALB URL is not configured}"
+          : "${EXPECTED_IMAGE_TAG:?Expected version unavailable}"
           bash scripts/smoke-test.sh "$ALB_URL" 10 10
+
+          if [[ -n "$ROLLBACK_DRILL_FROM" && "$ROLLBACK_DRILL_FROM" == "$PREVIOUS_IMAGE_TAG" ]]; then
+            echo "CONTROLLED ROLLBACK DRILL: injecting version verification failure."
+            EXPECTED_IMAGE_TAG="controlled-drill-mismatch"
+          fi
+
+          HEALTH=$(curl -fsS --max-time 15 "$ALB_URL/health")
+          echo "$HEALTH" | jq .
+          echo "$HEALTH" | jq -e --arg expected "$EXPECTED_IMAGE_TAG" '
+            .status == "healthy" and
+            .version == $expected and
+            .database.connected == true
+          '
 
       - name: Automatically Roll Back Failed Smoke Test
         if: failure() && steps.smoke.outcome == 'failure'
@@ -542,3 +559,12 @@ jobs:
           : "${PREVIOUS_IMAGE_TAG:?Previous version is unavailable}"
           bash scripts/rollback.sh "$PREVIOUS_IMAGE_TAG"
           bash scripts/smoke-test.sh "$ALB_URL" 10 10
+
+          HEALTH=$(curl -fsS --max-time 15 "$ALB_URL/health")
+          echo "$HEALTH" | jq .
+          echo "$HEALTH" | jq -e --arg expected "$PREVIOUS_IMAGE_TAG" '
+            .status == "healthy" and
+            .version == $expected and
+            .database.connected == true
+          '
+          echo "AUTOMATIC ROLLBACK VERIFIED"
