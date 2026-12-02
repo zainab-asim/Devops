@@ -73,3 +73,8 @@ If an unfixed upstream CVE or false positive occurs that cannot be resolved imme
 ## Security validation evidence
 
 PR #32 demonstrates Gitleaks rejecting a synthetic, nonfunctional credential. The demonstration branch must never be merged into main.
+
+
+## Security validation evidence
+
+PR #32 demonstrates Gitleaks rejecting a synthetic, nonfunctional credential. The demonstration branch must never be merged into main.

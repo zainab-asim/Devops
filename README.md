@@ -170,6 +170,7 @@ aws cloudformation deploy \
 ### Step 2: Configure GitHub Repository Secrets
 Under **Settings -> Secrets and variables -> Actions**, add:
 - `AWS_CI_ROLE_ARN`: OIDC role for publishing verified images to ECR.
+- `AWS_CI_ROLE_ARN`: OIDC role for publishing verified images to ECR.
 - `AWS_DEPLOYMENT_ROLE_ARN`: ARN of the GitHub OIDC deployment IAM role.
 - `ALB_DNS_NAME`: DNS name of the created Application Load Balancer.
 - `SNYK_TOKEN`: Snyk API authentication token.
@@ -207,6 +208,51 @@ aws ecr delete-repository --repository-name devsecops-frontend --force --region 
 
 ## 11. Evaluation & Demo Runbook
 For step-by-step AWS OIDC setup, ECR creation, k6 load testing, SSM Session Manager access, and submission proof instructions, see [`EVALUATION_CHECKLIST.md`](EVALUATION_CHECKLIST.md).
+
+
+### Actual AWS deployment configuration
+
+- Region: ap-southeast-2 (Sydney).
+- VPC: 10.0.0.0/16.
+- Public subnets: 10.0.1.0/24 and 10.0.2.0/24.
+- Private subnets: 10.0.10.0/24 and 10.0.20.0/24.
+- EC2 instance type: t3.small.
+- ASG capacity: minimum 2, desired 2, maximum 4.
+- CPU target tracking: 50 percent.
+- Database: private, encrypted Amazon RDS PostgreSQL.
+- Public traffic enters through the HTTP load balancer.
+- EC2 accepts ports 80 and 5000 from the ALB only.
+- PostgreSQL port 5432 accepts traffic from the application security group.
+- A NAT gateway provides outbound access for private instances.
+- The application tier spans two availability zones. RDS and the NAT gateway are single-AZ cost-saving choices for this lab.
+- EC2 bootstrap uses an explicitly versioned ECR image and generates a production Docker Compose configuration.
+- Database credentials are retrieved from AWS Secrets Manager.
+- The active release is stored in SSM Parameter Store at /devsecops/app/current_version.
+
+### Deployment prerequisites
+
+Before creating the CloudFormation stack, create both immutable ECR repositories, publish security-verified initial images and initialize the SSM release parameter. Configure the separate CI and deployment OIDC roles. Confirm the SNS email subscription after stack creation.
+
+Live application: http://cloudpulse-alb-1804297585.ap-southeast-2.elb.amazonaws.com
+
+### Verified evaluation results
+
+- Successful automated deployments through GitHub Actions.
+- Manual rollback from v1.68.2 to v1.61.2 and successful restoration.
+- EC2 self-healing with 24 successful sampled health checks and zero failures.
+- Load test: 7,200 successful HTTP requests and zero failures.
+- Capacity increased automatically from two to four instances and returned to two after load removal.
+- Request-based target tracking at 180 requests per target per minute was used for the controlled scaling demonstration.
+- CloudWatch detected unhealthy targets and successfully invoked SNS.
+- PR #32 demonstrates a synthetic credential being rejected by Gitleaks.
+
+### CI and monitoring notes
+
+SonarCloud analysis is enforced on main and pull requests. Independent feature-branch analysis is subject to the SonarCloud subscription limitation.
+
+CloudWatch monitors request rate, response latency, HTTP errors, CPU, memory, ASG capacity and unhealthy targets. Service logs are centralized in /cloudpulse/frontend and /cloudpulse/backend.
+
+Keep the deployment and evaluation evidence available until grading is complete.
 
 
 ### Actual AWS deployment configuration
