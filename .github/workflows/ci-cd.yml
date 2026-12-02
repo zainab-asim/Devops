@@ -441,8 +441,64 @@ jobs:
           echo "tag=$PREVIOUS_TAG" >> "$GITHUB_OUTPUT"
 
       - name: Execute Rolling Deployment
+        id: rollout
         run: |
           bash scripts/deploy.sh "${{ steps.prep_tag.outputs.tag }}"
+
+      - name: Recover Failed Rolling Deployment
+        if: failure() && steps.rollout.outcome == 'failure'
+        env:
+          PREVIOUS_TAG: ${{ steps.prev_tag.outputs.tag }}
+          ALB_URL: ${{ secrets.ALB_DNS_NAME }}
+          AUTO_ROLLBACK: 'false'
+        run: |
+          set -euo pipefail
+
+          : "${PREVIOUS_TAG:?Previous version unavailable}"
+          : "${ALB_URL:?Application URL unavailable}"
+
+          aws ssm put-parameter \
+            --name "/devsecops/app/current_version" \
+            --type String \
+            --value "$PREVIOUS_TAG" \
+            --overwrite
+
+          STATUS=$(aws autoscaling describe-instance-refreshes \
+            --auto-scaling-group-name "$ASG_NAME" \
+            --query 'InstanceRefreshes[0].Status' \
+            --output text)
+
+          case "$STATUS" in
+            Pending|InProgress|Baking)
+              aws autoscaling cancel-instance-refresh \
+                --auto-scaling-group-name "$ASG_NAME" || true
+              ;;
+          esac
+
+          DEADLINE=$((SECONDS + 900))
+
+          while true; do
+            STATUS=$(aws autoscaling describe-instance-refreshes \
+              --auto-scaling-group-name "$ASG_NAME" \
+              --query 'InstanceRefreshes[0].Status' \
+              --output text)
+
+            case "$STATUS" in
+              Pending|InProgress|Baking|Cancelling|RollbackInProgress)
+                if (( SECONDS >= DEADLINE )); then
+                  echo "Existing refresh did not finish."
+                  exit 1
+                fi
+                sleep 15
+                ;;
+              *)
+                break
+                ;;
+            esac
+          done
+
+          bash scripts/rollback.sh "$PREVIOUS_TAG"
+          bash scripts/smoke-test.sh "$ALB_URL" 10 10
 
 
   # ============================================================================
