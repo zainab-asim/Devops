@@ -1,237 +1,147 @@
 AWSTemplateFormatVersion: '2010-09-09'
-Description: 'DevSecOps Final Project: Multi-AZ High Availability Infrastructure with ALB, ASG, CloudWatch & Security Hardening'
-
+Description: CloudPulse lab infrastructure - private EC2 across two AZs, ECR images, RDS, ALB, ASG and monitoring
 Parameters:
-  EnvironmentName:
-    Type: String
-    Default: devsecops-prod
-    Description: Environment prefix for resource naming
-
-  VpcCIDR:
-    Type: String
-    Default: 10.0.0.0/16
-    Description: CIDR block for VPC
-
-  PublicSubnet1CIDR:
-    Type: String
-    Default: 10.0.1.0/24
-    Description: CIDR block for Public Subnet 1 (AZ-A)
-
-  PublicSubnet2CIDR:
-    Type: String
-    Default: 10.0.2.0/24
-    Description: CIDR block for Public Subnet 2 (AZ-B)
-
-  PrivateSubnet1CIDR:
-    Type: String
-    Default: 10.0.10.0/24
-    Description: CIDR block for Private Subnet 1 (AZ-A)
-
-  PrivateSubnet2CIDR:
-    Type: String
-    Default: 10.0.20.0/24
-    Description: CIDR block for Private Subnet 2 (AZ-B)
-
-  InstanceType:
-    Type: String
-    Default: t3.medium
-    Description: EC2 Instance type for Auto Scaling Group
-
   OperatorEmail:
     Type: String
-    Default: zainabasim0104@gmail.com
-    Description: Email address for CloudWatch Alarm SNS notifications
-
+    Description: Email address for SNS alerts
+  InstanceType:
+    Type: String
+    Default: t3.small
+    AllowedValues: [t3.micro, t3.small]
+  AmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
 Resources:
-  # ============================================================================
-  # 1. NETWORKING: VPC, Subnets, Gateways & Route Tables
-  # ============================================================================
   VPC:
     Type: AWS::EC2::VPC
     Properties:
-      CidrBlock: !Ref VpcCIDR
-      EnableDnsHostnames: true
+      CidrBlock: 10.0.0.0/16
       EnableDnsSupport: true
-      Tags:
-        - Key: Name
-          Value: !Sub '${EnvironmentName}-vpc'
-
+      EnableDnsHostnames: true
+      Tags: [{Key: Name, Value: cloudpulse-vpc}]
   InternetGateway:
     Type: AWS::EC2::InternetGateway
-    Properties:
-      Tags:
-        - Key: Name
-          Value: !Sub '${EnvironmentName}-igw'
-
   AttachGateway:
     Type: AWS::EC2::VPCGatewayAttachment
-    Properties:
-      VpcId: !Ref VPC
-      InternetGatewayId: !Ref InternetGateway
-
-  # Public Subnets (ALB & NAT Gateway)
+    Properties: {VpcId: !Ref VPC, InternetGatewayId: !Ref InternetGateway}
   PublicSubnet1:
     Type: AWS::EC2::Subnet
     Properties:
       VpcId: !Ref VPC
-      CidrBlock: !Ref PublicSubnet1CIDR
-      AvailabilityZone: !Select [0, !GetAZs '']
-      MapPublicIpOnLaunch: true
-      Tags:
-        - Key: Name
-          Value: !Sub '${EnvironmentName}-public-az1'
-
+      CidrBlock: 10.0.1.0/24
+      AvailabilityZone: !Sub '${AWS::Region}a'
+      MapPublicIpOnLaunch: false
+      Tags: [{Key: Name, Value: cloudpulse-public-a}]
   PublicSubnet2:
     Type: AWS::EC2::Subnet
     Properties:
       VpcId: !Ref VPC
-      CidrBlock: !Ref PublicSubnet2CIDR
-      AvailabilityZone: !Select [1, !GetAZs '']
-      MapPublicIpOnLaunch: true
-      Tags:
-        - Key: Name
-          Value: !Sub '${EnvironmentName}-public-az2'
-
-  # Private Subnets (App EC2 Instances)
+      CidrBlock: 10.0.2.0/24
+      AvailabilityZone: !Sub '${AWS::Region}b'
+      MapPublicIpOnLaunch: false
+      Tags: [{Key: Name, Value: cloudpulse-public-b}]
   PrivateSubnet1:
     Type: AWS::EC2::Subnet
     Properties:
       VpcId: !Ref VPC
-      CidrBlock: !Ref PrivateSubnet1CIDR
-      AvailabilityZone: !Select [0, !GetAZs '']
+      CidrBlock: 10.0.10.0/24
+      AvailabilityZone: !Sub '${AWS::Region}a'
       MapPublicIpOnLaunch: false
-      Tags:
-        - Key: Name
-          Value: !Sub '${EnvironmentName}-private-az1'
-
+      Tags: [{Key: Name, Value: cloudpulse-private-a}]
   PrivateSubnet2:
     Type: AWS::EC2::Subnet
     Properties:
       VpcId: !Ref VPC
-      CidrBlock: !Ref PrivateSubnet2CIDR
-      AvailabilityZone: !Select [1, !GetAZs '']
+      CidrBlock: 10.0.20.0/24
+      AvailabilityZone: !Sub '${AWS::Region}b'
       MapPublicIpOnLaunch: false
-      Tags:
-        - Key: Name
-          Value: !Sub '${EnvironmentName}-private-az2'
-
-  # Elastic IP & NAT Gateway for Private Subnet Outbound Internet (ECR pulls & updates)
-  NatGatewayEIP:
-    Type: AWS::EC2::EIP
-    DependsOn: AttachGateway
-    Properties:
-      Domain: vpc
-
-  NatGateway:
-    Type: AWS::EC2::NatGateway
-    Properties:
-      AllocationId: !GetAtt NatGatewayEIP.AllocationId
-      SubnetId: !Ref PublicSubnet1
-      Tags:
-        - Key: Name
-          Value: !Sub '${EnvironmentName}-nat-gw'
-
-  # Route Tables
+      Tags: [{Key: Name, Value: cloudpulse-private-b}]
   PublicRouteTable:
     Type: AWS::EC2::RouteTable
-    Properties:
-      VpcId: !Ref VPC
-      Tags:
-        - Key: Name
-          Value: !Sub '${EnvironmentName}-public-rt'
-
+    Properties: {VpcId: !Ref VPC}
   PublicRoute:
     Type: AWS::EC2::Route
     DependsOn: AttachGateway
-    Properties:
-      RouteTableId: !Ref PublicRouteTable
-      DestinationCidrBlock: 0.0.0.0/0
-      GatewayId: !Ref InternetGateway
-
-  Subnet1RouteTableAssociation:
+    Properties: {RouteTableId: !Ref PublicRouteTable, DestinationCidrBlock: 0.0.0.0/0, GatewayId: !Ref InternetGateway}
+  PublicAssociation1:
     Type: AWS::EC2::SubnetRouteTableAssociation
-    Properties:
-      SubnetId: !Ref PublicSubnet1
-      RouteTableId: !Ref PublicRouteTable
-
-  Subnet2RouteTableAssociation:
+    Properties: {SubnetId: !Ref PublicSubnet1, RouteTableId: !Ref PublicRouteTable}
+  PublicAssociation2:
     Type: AWS::EC2::SubnetRouteTableAssociation
-    Properties:
-      SubnetId: !Ref PublicSubnet2
-      RouteTableId: !Ref PublicRouteTable
-
+    Properties: {SubnetId: !Ref PublicSubnet2, RouteTableId: !Ref PublicRouteTable}
+  NatEip:
+    Type: AWS::EC2::EIP
+    DependsOn: AttachGateway
+    Properties: {Domain: vpc}
+  NatGateway:
+    Type: AWS::EC2::NatGateway
+    DependsOn: [PublicRoute, PublicAssociation1]
+    Properties: {SubnetId: !Ref PublicSubnet1, AllocationId: !GetAtt NatEip.AllocationId}
   PrivateRouteTable:
     Type: AWS::EC2::RouteTable
-    Properties:
-      VpcId: !Ref VPC
-      Tags:
-        - Key: Name
-          Value: !Sub '${EnvironmentName}-private-rt'
-
+    Properties: {VpcId: !Ref VPC}
   PrivateRoute:
     Type: AWS::EC2::Route
-    Properties:
-      RouteTableId: !Ref PrivateRouteTable
-      DestinationCidrBlock: 0.0.0.0/0
-      NatGatewayId: !Ref NatGateway
-
-  PrivateSubnet1Association:
+    Properties: {RouteTableId: !Ref PrivateRouteTable, DestinationCidrBlock: 0.0.0.0/0, NatGatewayId: !Ref NatGateway}
+  PrivateAssociation1:
     Type: AWS::EC2::SubnetRouteTableAssociation
-    Properties:
-      SubnetId: !Ref PrivateSubnet1
-      RouteTableId: !Ref PrivateRouteTable
-
-  PrivateSubnet2Association:
+    Properties: {SubnetId: !Ref PrivateSubnet1, RouteTableId: !Ref PrivateRouteTable}
+  PrivateAssociation2:
     Type: AWS::EC2::SubnetRouteTableAssociation
-    Properties:
-      SubnetId: !Ref PrivateSubnet2
-      RouteTableId: !Ref PrivateRouteTable
-
-  # ============================================================================
-  # 2. SECURITY GROUPS (Least Privilege: SSH Closed, Ingress from ALB Only)
-  # ============================================================================
-  LoadBalancerSecurityGroup:
+    Properties: {SubnetId: !Ref PrivateSubnet2, RouteTableId: !Ref PrivateRouteTable}
+  AlbSecurityGroup:
     Type: AWS::EC2::SecurityGroup
     Properties:
-      GroupDescription: Public internet access to ALB on port 80
+      GroupDescription: Public HTTP ingress to ALB
       VpcId: !Ref VPC
       SecurityGroupIngress:
-        - IpProtocol: tcp
-          FromPort: 80
-          ToPort: 80
-          CidrIp: 0.0.0.0/0
-      SecurityGroupEgress:
-        - IpProtocol: -1
-          CidrIp: 0.0.0.0/0
-      Tags:
-        - Key: Name
-          Value: !Sub '${EnvironmentName}-alb-sg'
-
-  InstanceSecurityGroup:
+        - {IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: 0.0.0.0/0}
+  AppSecurityGroup:
     Type: AWS::EC2::SecurityGroup
     Properties:
-      GroupDescription: Application instances in private subnets, traffic only from ALB
+      GroupDescription: Only ALB reaches application; no SSH
       VpcId: !Ref VPC
       SecurityGroupIngress:
-        # Inbound HTTP from ALB only - NO SSH PORT 22 OPEN!
-        - IpProtocol: tcp
-          FromPort: 80
-          ToPort: 80
-          SourceSecurityGroupId: !Ref LoadBalancerSecurityGroup
-        - IpProtocol: tcp
-          FromPort: 5000
-          ToPort: 5000
-          SourceSecurityGroupId: !Ref LoadBalancerSecurityGroup
-      SecurityGroupEgress:
-        - IpProtocol: -1
-          CidrIp: 0.0.0.0/0
-      Tags:
-        - Key: Name
-          Value: !Sub '${EnvironmentName}-instance-sg'
-
-  # ============================================================================
-  # 3. IAM ROLES (SSM Session Manager & ECR Access, No SSH Keys)
-  # ============================================================================
+        - {IpProtocol: tcp, FromPort: 80, ToPort: 80, SourceSecurityGroupId: !Ref AlbSecurityGroup}
+        - {IpProtocol: tcp, FromPort: 5000, ToPort: 5000, SourceSecurityGroupId: !Ref AlbSecurityGroup}
+  DbSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: PostgreSQL accessible only from application instances
+      VpcId: !Ref VPC
+      SecurityGroupIngress:
+        - {IpProtocol: tcp, FromPort: 5432, ToPort: 5432, SourceSecurityGroupId: !Ref AppSecurityGroup}
+  DbSubnets:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties:
+      DBSubnetGroupDescription: CloudPulse private subnets across two zones
+      SubnetIds: [!Ref PrivateSubnet1, !Ref PrivateSubnet2]
+  Database:
+    Type: AWS::RDS::DBInstance
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      Engine: postgres
+      DBInstanceClass: db.t4g.micro
+      AllocatedStorage: '20'
+      StorageType: gp3
+      StorageEncrypted: true
+      DBName: devsecops_db
+      MasterUsername: cloudpulse
+      ManageMasterUserPassword: true
+      DBSubnetGroupName: !Ref DbSubnets
+      VPCSecurityGroups: [!Ref DbSecurityGroup]
+      PubliclyAccessible: false
+      MultiAZ: false
+      BackupRetentionPeriod: 1
+      DeletionProtection: false
+      AutoMinorVersionUpgrade: true
+  FrontendLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: {LogGroupName: /cloudpulse/frontend, RetentionInDays: 7}
+  BackendLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: {LogGroupName: /cloudpulse/backend, RetentionInDays: 7}
   EC2InstanceRole:
     Type: AWS::IAM::Role
     Properties:
@@ -239,316 +149,254 @@ Resources:
         Version: '2012-10-17'
         Statement:
           - Effect: Allow
-            Principal:
-              Service: ec2.amazonaws.com
+            Principal: {Service: ec2.amazonaws.com}
             Action: sts:AssumeRole
       ManagedPolicyArns:
-        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
-        - arn:aws:iam::aws:policy/AmazonEC2ContainerRegistryReadOnly
-        - arn:aws:iam::aws:policy/CloudWatchAgentServerPolicy
-      Tags:
-        - Key: Name
-          Value: !Sub '${EnvironmentName}-ec2-role'
-
+        - !Sub 'arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore'
+      Policies:
+        - PolicyName: CloudPulseRuntime
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: '*'
+              - Effect: Allow
+                Action: [ecr:BatchGetImage, ecr:GetDownloadUrlForLayer, ecr:BatchCheckLayerAvailability, ecr:DescribeImages]
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/devsecops-backend'
+                  - !Sub 'arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/devsecops-frontend'
+              - Effect: Allow
+                Action: ssm:GetParameter
+                Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/devsecops/app/current_version'
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !GetAtt Database.MasterUserSecret.SecretArn
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents, logs:DescribeLogStreams]
+                Resource: [!GetAtt FrontendLogs.Arn, !GetAtt BackendLogs.Arn]
+              - Effect: Allow
+                Action: cloudwatch:PutMetricData
+                Resource: '*'
+                Condition: {StringEquals: {'cloudwatch:namespace': CWAgent}}
+              - Effect: Allow
+                Action: [ec2:DescribeTags, ec2:DescribeVolumes, autoscaling:DescribeAutoScalingInstances]
+                Resource: '*'
+              - Effect: Allow
+                Action: cloudformation:SignalResource
+                Resource: !Ref AWS::StackId
   EC2InstanceProfile:
     Type: AWS::IAM::InstanceProfile
-    Properties:
-      Roles:
-        - !Ref EC2InstanceRole
-
-  # ============================================================================
-  # 4. APPLICATION LOAD BALANCER & TARGET GROUPS
-  # ============================================================================
-  ApplicationLoadBalancer:
+    Properties: {Roles: [!Ref EC2InstanceRole]}
+  ALB:
     Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    DependsOn: [PublicRoute, PublicAssociation1, PublicAssociation2]
     Properties:
-      Name: !Sub '${EnvironmentName}-alb'
+      Name: cloudpulse-alb
       Scheme: internet-facing
       Type: application
-      Subnets:
-        - !Ref PublicSubnet1
-        - !Ref PublicSubnet2
-      SecurityGroups:
-        - !Ref LoadBalancerSecurityGroup
-      Tags:
-        - Key: Name
-          Value: !Sub '${EnvironmentName}-alb'
-
-  ALBTargetGroup:
+      Subnets: [!Ref PublicSubnet1, !Ref PublicSubnet2]
+      SecurityGroups: [!Ref AlbSecurityGroup]
+  FrontendTG:
     Type: AWS::ElasticLoadBalancingV2::TargetGroup
     Properties:
-      Name: !Sub '${EnvironmentName}-tg'
+      VpcId: !Ref VPC
       Port: 80
       Protocol: HTTP
-      VpcId: !Ref VPC
       TargetType: instance
-      HealthCheckIntervalSeconds: 15
       HealthCheckPath: /healthz
-      HealthCheckProtocol: HTTP
-      HealthCheckTimeoutSeconds: 5
+      HealthCheckIntervalSeconds: 15
       HealthyThresholdCount: 2
-      UnhealthyThresholdCount: 3
-      TargetGroupAttributes:
-        - Key: deregistration_delay.timeout_seconds
-          Value: '30'
-      Tags:
-        - Key: Name
-          Value: !Sub '${EnvironmentName}-tg'
-
-  ALBListener:
+      UnhealthyThresholdCount: 2
+      Matcher: {HttpCode: '200'}
+      TargetGroupAttributes: [{Key: deregistration_delay.timeout_seconds, Value: '30'}]
+  BackendTG:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      VpcId: !Ref VPC
+      Port: 5000
+      Protocol: HTTP
+      TargetType: instance
+      HealthCheckPath: /health
+      HealthCheckIntervalSeconds: 15
+      HealthyThresholdCount: 2
+      UnhealthyThresholdCount: 2
+      Matcher: {HttpCode: '200'}
+      TargetGroupAttributes: [{Key: deregistration_delay.timeout_seconds, Value: '30'}]
+  Listener:
     Type: AWS::ElasticLoadBalancingV2::Listener
     Properties:
-      DefaultActions:
-        - Type: forward
-          TargetGroupArn: !Ref ALBTargetGroup
-      LoadBalancerArn: !Ref ApplicationLoadBalancer
+      LoadBalancerArn: !Ref ALB
       Port: 80
       Protocol: HTTP
-
-  # ============================================================================
-  # 5. LAUNCH TEMPLATE & AUTO SCALING GROUP (Multi-AZ, Min 2 Instances)
-  # ============================================================================
-  AppLaunchTemplate:
+      DefaultActions: [{Type: forward, TargetGroupArn: !Ref FrontendTG}]
+  ApiRule:
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Properties:
+      ListenerArn: !Ref Listener
+      Priority: 10
+      Conditions: [{Field: path-pattern, Values: ['/api/*', '/health']}]
+      Actions: [{Type: forward, TargetGroupArn: !Ref BackendTG}]
+  LaunchTemplate:
     Type: AWS::EC2::LaunchTemplate
     Properties:
-      LaunchTemplateName: !Sub '${EnvironmentName}-launch-template'
       LaunchTemplateData:
+        ImageId: !Ref AmiId
         InstanceType: !Ref InstanceType
-        ImageId: resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
-        IamInstanceProfile:
-          Arn: !GetAtt EC2InstanceProfile.Arn
-        SecurityGroupIds:
-          - !Ref InstanceSecurityGroup
+        IamInstanceProfile: {Arn: !GetAtt EC2InstanceProfile.Arn}
+        SecurityGroupIds: [!Ref AppSecurityGroup]
+        MetadataOptions: {HttpTokens: required, HttpEndpoint: enabled, HttpPutResponseHopLimit: 1}
+        Monitoring: {Enabled: true}
+        CreditSpecification: {CpuCredits: standard}
+        BlockDeviceMappings:
+          - DeviceName: /dev/xvda
+            Ebs: {VolumeType: gp3, VolumeSize: 12, Encrypted: true, DeleteOnTermination: true}
         UserData:
           Fn::Base64: !Sub |
             #!/bin/bash
-            set -xe
-            dnf update -y
-            dnf install -y docker git
-            systemctl enable docker
-            systemctl start docker
-            usermod -aG docker ec2-user
-
-            # Install Docker Compose Plugin
-            mkdir -p /usr/local/lib/docker/cli-plugins
-            curl -SL https://github.com/docker/compose/releases/download/v2.29.7/docker-compose-linux-x86_64 -o /usr/local/lib/docker/cli-plugins/docker-compose
-            chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
-
-            # Install CloudWatch Agent
-            dnf install -y amazon-cloudwatch-agent
-            systemctl enable amazon-cloudwatch-agent
-            systemctl start amazon-cloudwatch-agent
-
-            # Setup App directory
-            mkdir -p /opt/app
-            cd /opt/app
-
-            # Bootstrap default nginx config with /healthz & /api proxy
-            cat <<'EOF' > nginx.conf
-            server {
-                listen 8080;
-                location /healthz {
-                    access_log off;
-                    return 200 '{"status":"healthy","service":"frontend"}\n';
-                    add_header Content-Type application/json;
-                }
-                location /api/ { proxy_pass http://backend:5000/api/; }
-                location /health { proxy_pass http://backend:5000/health; }
-                location / { return 200 'CloudPulse DevSecOps Ready\n'; }
+            set -euo pipefail
+            umask 077
+            export AWS_DEFAULT_REGION='${AWS::Region}'
+            export AWS_PAGER=''
+            TOKEN=$(curl -fsS --retry 5 -X PUT http://169.254.169.254/latest/api/token -H 'X-aws-ec2-metadata-token-ttl-seconds: 21600')
+            export INSTANCE_ID=$(curl -fsS -H "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/instance-id)
+            signal_stack() {
+              result=$?
+              status=SUCCESS
+              if [ "$result" -ne 0 ]; then status=FAILURE; fi
+              aws cloudformation signal-resource --stack-name '${AWS::StackName}' --logical-resource-id AppAutoScalingGroup --unique-id "$INSTANCE_ID" --status "$status" || true
+              exit "$result"
             }
-            EOF
-
-            # Bootstrap default production compose
-            cat <<'EOF' > docker-compose.prod.yml
-            services:
-              backend:
-                image: node:20.20.2-alpine3.23
-                container_name: devsecops-backend
-                restart: always
-                command: sh -c "node -e \"const http=require('http');http.createServer((req,res)=>{res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify({status:'healthy',service:'backend'}));}).listen(5000);\""
-                ports:
-                  - "5000:5000"
-              frontend:
-                image: nginxinc/nginx-unprivileged:1.31.7-alpine3.24-slim
-                container_name: devsecops-frontend
-                restart: always
-                volumes:
-                  - /opt/app/nginx.conf:/etc/nginx/conf.d/default.conf:ro
-                ports:
-                  - "80:8080"
-            EOF
-
-            docker compose -f docker-compose.prod.yml up -d
-        TagSpecifications:
-          - ResourceType: instance
-            Tags:
-              - Key: Name
-                Value: !Sub '${EnvironmentName}-app-node'
-
+            trap signal_stack EXIT
+            dnf install -y docker amazon-cloudwatch-agent
+            systemctl enable --now docker
+            systemctl enable --now amazon-ssm-agent
+            if ! docker compose version >/dev/null 2>&1; then
+              mkdir -p /usr/local/lib/docker/cli-plugins
+              curl -fsSL --retry 5 https://github.com/docker/compose/releases/download/v2.29.7/docker-compose-linux-x86_64 -o /usr/local/lib/docker/cli-plugins/docker-compose
+              chmod 755 /usr/local/lib/docker/cli-plugins/docker-compose
+            fi
+            export REGISTRY='${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com'
+            export IMAGE_TAG=$(aws ssm get-parameter --name /devsecops/app/current_version --query Parameter.Value --output text)
+            export DB_HOST='${Database.Endpoint.Address}'
+            export DB_SECRET_ARN='${Database.MasterUserSecret.SecretArn}'
+            export GIT_COMMIT_SHA=$(aws ecr describe-images --repository-name devsecops-backend --image-ids imageTag="$IMAGE_TAG" --query 'imageDetails[0].imageTags' --output json | python3 -c 'import json,re,sys; print(next((t for t in json.load(sys.stdin) if re.fullmatch(r"[0-9a-f]{40}",t)),"unknown"))')
+            aws ecr get-login-password | docker login --username AWS --password-stdin "$REGISTRY"
+            mkdir -p /opt/cloudpulse
+            cd /opt/cloudpulse
+            python3 - <<'PY'
+            import json, os, subprocess
+            e = os.environ
+            def logging(service):
+                return {"driver":"awslogs","options":{"awslogs-region":e["AWS_DEFAULT_REGION"],"awslogs-group":"/cloudpulse/"+service,"awslogs-stream":e["INSTANCE_ID"]}}
+            def image(service):
+                return e["REGISTRY"]+"/devsecops-"+service+":"+e["IMAGE_TAG"]
+            compose={"services":{
+              "backend":{"image":image("backend"),"restart":"always","ports":["5000:5000"],"environment":{"NODE_ENV":"production","PORT":"5000","DB_HOST":e["DB_HOST"],"DB_PORT":"5432","DB_NAME":"devsecops_db","DB_USER":"cloudpulse","DB_PASSWORD":None,"DB_SSL":"true","APP_VERSION":e["IMAGE_TAG"],"GIT_COMMIT_SHA":e["GIT_COMMIT_SHA"]},"logging":logging("backend")},
+              "frontend":{"image":image("frontend"),"restart":"always","ports":["80:8080"],"depends_on":{"backend":{"condition":"service_healthy"}},"logging":logging("frontend")}}}
+            with open("compose.json","w") as f: json.dump(compose,f)
+            secret=json.loads(subprocess.check_output(["aws","secretsmanager","get-secret-value","--secret-id",e["DB_SECRET_ARN"],"--query","SecretString","--output","text"],text=True))
+            env=dict(e,DB_PASSWORD=secret["password"])
+            subprocess.run(["docker","compose","-f","compose.json","pull"],env=env,check=True)
+            subprocess.run(["docker","compose","-f","compose.json","up","-d","--wait","--wait-timeout","240"],env=env,check=True)
+            PY
+            docker logout "$REGISTRY"
+            python3 - <<'PY'
+            import json
+            config={"agent":{"metrics_collection_interval":60},"metrics":{"namespace":"CWAgent","append_dimensions":{"AutoScalingGroupName":"$"+"{aws:AutoScalingGroupName}"},"metrics_collected":{"mem":{"measurement":["mem_used_percent"],"metrics_collection_interval":60}}}}
+            with open('/opt/aws/amazon-cloudwatch-agent/etc/cloudpulse.json','w') as f: json.dump(config,f)
+            PY
+            /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl -a fetch-config -m ec2 -c file:/opt/aws/amazon-cloudwatch-agent/etc/cloudpulse.json -s
+            curl -fsS --retry 20 --retry-delay 5 --retry-all-errors http://127.0.0.1:80/healthz >/dev/null
+            curl -fsS --retry 20 --retry-delay 5 --retry-all-errors http://127.0.0.1:5000/health | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["status"]=="healthy" and d["database"]["storage"]=="postgresql" and d["database"]["connected"]'
+            curl -fsS --retry 10 --retry-delay 5 --retry-all-errors http://127.0.0.1:5000/api/tasks >/dev/null
   AppAutoScalingGroup:
     Type: AWS::AutoScaling::AutoScalingGroup
+    DependsOn: [PrivateRoute, PrivateAssociation1, PrivateAssociation2, Listener, ApiRule, FrontendLogs, BackendLogs]
+    CreationPolicy:
+      ResourceSignal: {Count: 2, Timeout: PT25M}
     Properties:
-      AutoScalingGroupName: !Sub '${EnvironmentName}-asg'
-      VPCZoneIdentifier:
-        - !Ref PrivateSubnet1
-        - !Ref PrivateSubnet2
-      LaunchTemplate:
-        LaunchTemplateId: !Ref AppLaunchTemplate
-        Version: !GetAtt AppLaunchTemplate.LatestVersionNumber
+      AutoScalingGroupName: devsecops-asg
+      VPCZoneIdentifier: [!Ref PrivateSubnet1, !Ref PrivateSubnet2]
+      LaunchTemplate: {LaunchTemplateId: !Ref LaunchTemplate, Version: !GetAtt LaunchTemplate.LatestVersionNumber}
       MinSize: '2'
-      MaxSize: '6'
       DesiredCapacity: '2'
-      TargetGroupARNs:
-        - !Ref ALBTargetGroup
+      MaxSize: '4'
       HealthCheckType: ELB
-      HealthCheckGracePeriod: 300
-      Tags:
-        - Key: Name
-          Value: !Sub '${EnvironmentName}-asg-instance'
-          PropagateAtLaunch: true
-
-  # ASG Target Tracking Scaling Policy: Target Average CPU 50%
-  ASGTargetTrackingPolicy:
+      HealthCheckGracePeriod: 900
+      DefaultInstanceWarmup: 120
+      TargetGroupARNs: [!Ref FrontendTG, !Ref BackendTG]
+      MetricsCollection: [{Granularity: 1Minute}]
+      Tags: [{Key: Name, Value: cloudpulse-app, PropagateAtLaunch: true}]
+  ScalingPolicy:
     Type: AWS::AutoScaling::ScalingPolicy
     Properties:
       AutoScalingGroupName: !Ref AppAutoScalingGroup
       PolicyType: TargetTrackingScaling
       TargetTrackingConfiguration:
-        PredefinedMetricSpecification:
-          PredefinedMetricType: ASGAverageCPUUtilization
+        PredefinedMetricSpecification: {PredefinedMetricType: ASGAverageCPUUtilization}
         TargetValue: 50.0
         DisableScaleIn: false
-
-  # ============================================================================
-  # 6. OBSERVABILITY: CloudWatch Dashboard, Alarms & SNS Notification
-  # ============================================================================
-  AlertSNSTopic:
+  AlertTopic:
     Type: AWS::SNS::Topic
     Properties:
-      TopicName: !Sub '${EnvironmentName}-alerts'
-      Subscription:
-        - Endpoint: !Ref OperatorEmail
-          Protocol: email
-
-  AlarmUnhealthyHosts:
+      TopicName: cloudpulse-alerts
+      Subscription: [{Protocol: email, Endpoint: !Ref OperatorEmail}]
+  UnhealthyAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:
-      AlarmName: !Sub '${EnvironmentName}-UnhealthyHostCount'
-      AlarmDescription: 'Triggers when ALB Target Group has 1 or more unhealthy hosts'
+      AlarmName: cloudpulse-backend-unhealthy
       Namespace: AWS/ApplicationELB
       MetricName: UnHealthyHostCount
       Dimensions:
-        - Name: TargetGroup
-          Value: !GetAtt ALBTargetGroup.TargetGroupFullName
-        - Name: LoadBalancer
-          Value: !GetAtt ApplicationLoadBalancer.LoadBalancerFullName
+        - {Name: LoadBalancer, Value: !GetAtt ALB.LoadBalancerFullName}
+        - {Name: TargetGroup, Value: !GetAtt BackendTG.TargetGroupFullName}
       Statistic: Maximum
       Period: 60
       EvaluationPeriods: 1
       Threshold: 1
       ComparisonOperator: GreaterThanOrEqualToThreshold
-      AlarmActions:
-        - !Ref AlertSNSTopic
-
-  AlarmHighTarget5XX:
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
+  ErrorAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:
-      AlarmName: !Sub '${EnvironmentName}-High5XXErrorRate'
-      AlarmDescription: 'Triggers when ALB Target 5XX HTTP error count exceeds threshold'
+      AlarmName: cloudpulse-target-errors
       Namespace: AWS/ApplicationELB
       MetricName: HTTPCode_Target_5XX_Count
-      Dimensions:
-        - Name: LoadBalancer
-          Value: !GetAtt ApplicationLoadBalancer.LoadBalancerFullName
+      Dimensions: [{Name: LoadBalancer, Value: !GetAtt ALB.LoadBalancerFullName}]
       Statistic: Sum
       Period: 60
       EvaluationPeriods: 1
       Threshold: 5
       ComparisonOperator: GreaterThanOrEqualToThreshold
-      AlarmActions:
-        - !Ref AlertSNSTopic
-
-  ObservabilityDashboard:
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
+  Dashboard:
     Type: AWS::CloudWatch::Dashboard
     Properties:
-      DashboardName: !Sub '${EnvironmentName}-Observability'
+      DashboardName: CloudPulse-Observability
       DashboardBody: !Sub |
-        {
-          "widgets": [
-            {
-              "type": "metric",
-              "x": 0, "y": 0, "width": 12, "height": 6,
-              "properties": {
-                "metrics": [
-                  [ "AWS/ApplicationELB", "RequestCount", "LoadBalancer", "${ApplicationLoadBalancer.LoadBalancerFullName}" ]
-                ],
-                "period": 60,
-                "stat": "Sum",
-                "region": "${AWS::Region}",
-                "title": "ALB Total Request Count"
-              }
-            },
-            {
-              "type": "metric",
-              "x": 12, "y": 0, "width": 12, "height": 6,
-              "properties": {
-                "metrics": [
-                  [ "AWS/ApplicationELB", "TargetResponseTime", "LoadBalancer", "${ApplicationLoadBalancer.LoadBalancerFullName}" ]
-                ],
-                "period": 60,
-                "stat": "Average",
-                "region": "${AWS::Region}",
-                "title": "ALB Target Latency (Response Time)"
-              }
-            },
-            {
-              "type": "metric",
-              "x": 0, "y": 6, "width": 12, "height": 6,
-              "properties": {
-                "metrics": [
-                  [ "AWS/AutoScaling", "GroupTotalInstances", "AutoScalingGroupName", "${AppAutoScalingGroup}" ],
-                  [ "AWS/AutoScaling", "GroupInServiceInstances", "AutoScalingGroupName", "${AppAutoScalingGroup}" ]
-                ],
-                "period": 60,
-                "stat": "Average",
-                "region": "${AWS::Region}",
-                "title": "Auto Scaling Group Instances (Multi-AZ)"
-              }
-            },
-            {
-              "type": "metric",
-              "x": 12, "y": 6, "width": 12, "height": 6,
-              "properties": {
-                "metrics": [
-                  [ "AWS/ApplicationELB", "HTTPCode_Target_5XX_Count", "LoadBalancer", "${ApplicationLoadBalancer.LoadBalancerFullName}", { "color": "#d62728" } ],
-                  [ "AWS/ApplicationELB", "UnHealthyHostCount", "TargetGroup", "${ALBTargetGroup.TargetGroupFullName}", "LoadBalancer", "${ApplicationLoadBalancer.LoadBalancerFullName}", { "color": "#ff7f0e" } ]
-                ],
-                "period": 60,
-                "stat": "Sum",
-                "region": "${AWS::Region}",
-                "title": "ALB Errors & Unhealthy Target Count"
-              }
-            }
-          ]
-        }
-
+        {"widgets":[
+          {"type":"metric","x":0,"y":0,"width":12,"height":6,"properties":{"region":"${AWS::Region}","title":"Requests per minute","period":60,"stat":"Sum","metrics":[["AWS/ApplicationELB","RequestCount","LoadBalancer","${ALB.LoadBalancerFullName}"]]}},
+          {"type":"metric","x":12,"y":0,"width":12,"height":6,"properties":{"region":"${AWS::Region}","title":"Target latency","period":60,"stat":"Average","metrics":[["AWS/ApplicationELB","TargetResponseTime","LoadBalancer","${ALB.LoadBalancerFullName}"]]}},
+          {"type":"metric","x":0,"y":6,"width":12,"height":6,"properties":{"region":"${AWS::Region}","title":"HTTP errors","period":60,"stat":"Sum","metrics":[["AWS/ApplicationELB","HTTPCode_Target_5XX_Count","LoadBalancer","${ALB.LoadBalancerFullName}"],["AWS/ApplicationELB","HTTPCode_ELB_5XX_Count","LoadBalancer","${ALB.LoadBalancerFullName}"]]}},
+          {"type":"metric","x":12,"y":6,"width":12,"height":6,"properties":{"region":"${AWS::Region}","title":"CPU and memory utilization","period":60,"stat":"Average","metrics":[["AWS/EC2","CPUUtilization","AutoScalingGroupName","${AppAutoScalingGroup}"],["CWAgent","mem_used_percent","AutoScalingGroupName","${AppAutoScalingGroup}"]]}},
+          {"type":"metric","x":0,"y":12,"width":12,"height":6,"properties":{"region":"${AWS::Region}","title":"ASG capacity","period":60,"stat":"Average","metrics":[["AWS/AutoScaling","GroupInServiceInstances","AutoScalingGroupName","${AppAutoScalingGroup}"],["AWS/AutoScaling","GroupDesiredCapacity","AutoScalingGroupName","${AppAutoScalingGroup}"]]}},
+          {"type":"metric","x":12,"y":12,"width":12,"height":6,"properties":{"region":"${AWS::Region}","title":"Unhealthy targets","period":60,"stat":"Maximum","metrics":[["AWS/ApplicationELB","UnHealthyHostCount","TargetGroup","${BackendTG.TargetGroupFullName}","LoadBalancer","${ALB.LoadBalancerFullName}"],["AWS/ApplicationELB","UnHealthyHostCount","TargetGroup","${FrontendTG.TargetGroupFullName}","LoadBalancer","${ALB.LoadBalancerFullName}"]]}}
+        ]}
 Outputs:
   LoadBalancerURL:
-    Description: 'Public URL of the Application Load Balancer'
-    Value: !Sub 'http://${ApplicationLoadBalancer.DNSName}'
-    Export:
-      Name: !Sub '${EnvironmentName}-ALB-URL'
-
+    Value: !Sub 'http://${ALB.DNSName}'
   LoadBalancerDNS:
-    Description: 'ALB DNS Name for GitHub Secrets ALB_DNS_NAME'
-    Value: !GetAtt ApplicationLoadBalancer.DNSName
-
+    Value: !GetAtt ALB.DNSName
   AutoScalingGroupName:
-    Description: 'Auto Scaling Group Name'
     Value: !Ref AppAutoScalingGroup
-    Export:
-      Name: !Sub '${EnvironmentName}-ASG-Name'
-
+  FrontendTargetGroup:
+    Value: !Ref FrontendTG
+  BackendTargetGroup:
+    Value: !Ref BackendTG
+  DatabaseEndpoint:
+    Value: !GetAtt Database.Endpoint.Address
   SNSTopicArn:
-    Description: 'SNS Topic ARN for CloudWatch Alarms'
-    Value: !Ref AlertSNSTopic
+    Value: !Ref AlertTopic
