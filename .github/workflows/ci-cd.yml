@@ -181,7 +181,7 @@ jobs:
           fetch-depth: 0
 
       - name: Download Test Coverage Artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: code-coverage-reports
           path: .
@@ -304,7 +304,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Download Built Image Artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: docker-images
           path: /tmp/docker-images
@@ -377,7 +377,7 @@ jobs:
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
       - name: Download Scanned Docker Images
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: docker-images
           path: /tmp/docker-images
