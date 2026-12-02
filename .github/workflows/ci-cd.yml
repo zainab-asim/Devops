@@ -2,7 +2,7 @@ name: DevSecOps 12-Stage Pipeline
 
 on:
   push:
-    branches: [main]
+    branches: ['**']
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened]
@@ -186,7 +186,12 @@ jobs:
           name: code-coverage-reports
           path: .
 
+      - name: Report feature branch analysis limitation
+        if: github.event_name == 'push' && github.ref != 'refs/heads/main'
+        run: echo "SonarCloud analysis runs on main and pull requests due to plan limitations."
+
       - name: SonarCloud Scan
+        if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
         uses: SonarSource/sonarqube-scan-action@v8.3.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -344,7 +349,7 @@ jobs:
       - name: Verify All CI Checks Passed
         run: |
           echo "======================================================================"
-          echo "All 9 DevSecOps pre-merge checks completed successfully!"
+          echo "All applicable DevSecOps CI checks completed successfully!"
           echo "PR Gate Status: APPROVED FOR MERGE TO MAIN"
           echo "======================================================================"
 
@@ -535,6 +540,8 @@ jobs:
           : "${EXPECTED_IMAGE_TAG:?Expected version unavailable}"
           bash scripts/smoke-test.sh "$ALB_URL" 10 10
 
+          echo "Previous release: $PREVIOUS_IMAGE_TAG"
+          echo "Configured drill release: $ROLLBACK_DRILL_FROM"
           if [[ -n "$ROLLBACK_DRILL_FROM" && "$ROLLBACK_DRILL_FROM" == "$PREVIOUS_IMAGE_TAG" ]]; then
             echo "CONTROLLED ROLLBACK DRILL: injecting version verification failure."
             EXPECTED_IMAGE_TAG="controlled-drill-mismatch"
