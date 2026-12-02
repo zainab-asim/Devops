@@ -429,8 +429,9 @@ jobs:
   stage-12-post-deployment-smoke-test:
     name: "Stage 12: Smoke Test & Automated Rollback"
     runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [stage-11-continuous-deployment]
+
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -440,22 +441,25 @@ jobs:
         with:
           role-to-assume: ${{ secrets.AWS_DEPLOYMENT_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
-        continue-on-error: true
 
-      - name: Execute Smoke Test with Auto-Rollback Trigger
+      - name: Execute Smoke Test
+        id: smoke
         env:
           ALB_URL: ${{ secrets.ALB_DNS_NAME }}
-          PREVIOUS_IMAGE_TAG: ${{ needs.stage-11-continuous-deployment.outputs.previous_tag }}
-          AUTO_ROLLBACK: 'true'
+          AUTO_ROLLBACK: 'false'
         run: |
-          chmod +x scripts/smoke-test.sh
-          chmod +x scripts/rollback.sh
-          if [[ -n "$ALB_URL" ]]; then
-            ./scripts/smoke-test.sh "$ALB_URL" 10 10
-          else
-            echo "ALB_DNS_NAME secret not configured; verifying containerized stack locally via Docker Compose..."
-            trap 'docker compose down -v' EXIT
-            docker compose up -d --build || { docker compose logs; exit 1; }
-            ./scripts/smoke-test.sh "http://localhost:8080" 15 4
-          fi
+          set -euo pipefail
+          : "${ALB_URL:?ALB URL is not configured}"
+          bash scripts/smoke-test.sh "$ALB_URL" 10 10
 
+      - name: Automatically Roll Back Failed Smoke Test
+        if: failure() && steps.smoke.outcome == 'failure'
+        env:
+          PREVIOUS_IMAGE_TAG: ${{ needs.stage-11-continuous-deployment.outputs.previous_tag }}
+          ALB_URL: ${{ secrets.ALB_DNS_NAME }}
+          AUTO_ROLLBACK: 'false'
+        run: |
+          set -euo pipefail
+          : "${PREVIOUS_IMAGE_TAG:?Previous version is unavailable}"
+          bash scripts/rollback.sh "$PREVIOUS_IMAGE_TAG"
+          bash scripts/smoke-test.sh "$ALB_URL" 10 10
