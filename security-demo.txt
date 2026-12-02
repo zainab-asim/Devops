@@ -1,0 +1,3 @@
+# Synthetic credential for scanner evaluation only.
+# This value is randomly generated and grants no access.
+api_key = "Qp9Mcc4hDKZH5xFUxIvqe7ltP8kxhaEhlF3RZYbTvfYmuEea"
