@@ -160,7 +160,7 @@ jobs:
           npm test
 
       - name: Upload Test Coverage Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: code-coverage-reports
           path: |
@@ -286,7 +286,7 @@ jobs:
           docker save -o /tmp/docker-images/frontend.tar ${{ env.ECR_FRONTEND_REPO }}:${{ github.sha }}
 
       - name: Upload Built Image Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: docker-images
           path: /tmp/docker-images/*.tar
