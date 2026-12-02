@@ -8,6 +8,10 @@ on:
     types: [opened, synchronize, reopened]
 
 
+concurrency:
+  group: ${{ github.ref == 'refs/heads/main' && 'cloudpulse-production' || format('cloudpulse-ci-{0}', github.run_id) }}
+  cancel-in-progress: false
+
 permissions:
   id-token: write   # Required for AWS OIDC authentication
   contents: read    # Required to check out code
@@ -398,7 +402,26 @@ jobs:
             docker tag "$REPO:$GITHUB_SHA" "$ECR_REGISTRY/$REPO:$TAG"
             docker tag "$REPO:$GITHUB_SHA" "$ECR_REGISTRY/$REPO:$GITHUB_SHA"
             docker push "$ECR_REGISTRY/$REPO:$TAG"
-            docker push "$ECR_REGISTRY/$REPO:$GITHUB_SHA"
+            RELEASE_DIGEST=$(aws ecr batch-get-image \
+              --repository-name "$REPO" \
+              --image-ids imageTag="$TAG" \
+              --query 'images[0].imageId.imageDigest' \
+              --output text)
+
+            SHA_DIGEST=$(aws ecr batch-get-image \
+              --repository-name "$REPO" \
+              --image-ids imageTag="$GITHUB_SHA" \
+              --query 'images[0].imageId.imageDigest' \
+              --output text)
+
+            if [[ "$SHA_DIGEST" == "None" ]]; then
+              docker push "$ECR_REGISTRY/$REPO:$GITHUB_SHA"
+            elif [[ "$SHA_DIGEST" == "$RELEASE_DIGEST" ]]; then
+              echo "Existing immutable SHA tag verified."
+            else
+              echo "Immutable SHA tag digest conflict."
+              exit 1
+            fi
           done
 
       - name: Authenticate Deployment Role via OIDC
