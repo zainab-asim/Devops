@@ -15,7 +15,7 @@ Disabling scanners, suppressing severity thresholds, or bypassing PR checks is s
 | **Stage 2** | **ESLint** | Backend & Frontend source code | Any syntax or lint error |
 | **Stage 3** | **Prettier** | Backend & Frontend source code | Any unformatted code |
 | **Stage 4** | **Hadolint** | `Dockerfile` for all microservices | Any rule violation (`error` level) |
-| **Stage 5** | **Jest & Vitest** | Automated unit tests & coverage | Failures or coverage < 80% |
+| **Stage 5** | **Jest & Vitest** | Automated unit tests & coverage | Test failures or configured coverage threshold violations |
 | **Stage 6** | **SonarCloud** | Static Application Security Testing (SAST) | Failed Quality Gate |
 | **Stage 7** | **Snyk** | Open-source dependencies (npm packages) | Any High or Critical CVE |
 | **Stage 8** | **Docker Build** | Multi-stage container builds | Build errors / unpinned base |
@@ -28,8 +28,8 @@ Disabling scanners, suppressing severity thresholds, or bypassing PR checks is s
 
 ### 3.1 GitHub Actions to AWS (Zero Long-Lived Keys)
 - **OIDC Federation**: Long-lived `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` are **never used** in GitHub Actions.
-- GitHub Actions assumes an IAM Role (`AWS_DEPLOYMENT_ROLE_ARN`) via OpenID Connect (OIDC).
-- The trust policy strictly scopes `sub` claim to `repo:zainab-asim/Devops:ref:refs/heads/main`.
+- GitHub Actions assumes separate IAM roles (`AWS_CI_ROLE_ARN` and `AWS_DEPLOYMENT_ROLE_ARN`) via OpenID Connect (OIDC).
+- The trust policy strictly scopes `sub` claim to `repo:zainab-asim@219136415/Devops@1472261289:ref:refs/heads/main`.
 
 ### 3.2 EC2 Instance IAM Role
 - Attached via Instance Profile.
@@ -68,3 +68,8 @@ If an unfixed upstream CVE or false positive occurs that cannot be resolved imme
 1. It must be investigated and documented here in `SECURITY.md`.
 2. Must specify: CVE identifier, affected package, rationale for non-exploitability in our environment, and expected patch date.
 3. Currently, **0 High or Critical exceptions are active**.
+
+
+## Security validation evidence
+
+PR #32 demonstrates Gitleaks rejecting a synthetic, nonfunctional credential. The demonstration branch must never be merged into main.

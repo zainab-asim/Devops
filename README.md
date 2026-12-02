@@ -5,7 +5,7 @@
 [![AWS Infrastructure](https://img.shields.io/badge/AWS-Multi--AZ%20HA-orange?style=for-the-badge&logo=amazon-aws)](infrastructure/cloudformation/devsecops-infrastructure.yml)
 [![Security Hardened](https://img.shields.io/badge/Security-Gitleaks%20%7C%20Snyk%20%7C%20Trivy-red?style=for-the-badge&logo=securityscorecard)](SECURITY.md)
 
-A complete, production-grade microservices application deployed on AWS using an automated 12-stage DevSecOps pipeline with continuous delivery, automated smoke testing, failure self-healing, and automated rollback capabilities.
+A complete, containerized DevSecOps demonstration application deployed on AWS using an automated 12-stage DevSecOps pipeline with continuous delivery, automated smoke testing, failure self-healing, and automated rollback capabilities.
 
 ---
 
@@ -41,7 +41,7 @@ The automated CI/CD pipeline enforces 12 distinct, sequential stages. **Stages 1
 |                                 STAGES 1 - 10: RUN ON PUSH & PULL REQUEST                                       |
 +-------------------+-------------------+--------------------+--------------------+-------------------------------+
 | 1. Secret Scan    | 2. Code Lint      | 3. Format Check    | 4. Docker Lint     | 5. Unit Tests & Coverage      |
-|    Gitleaks       |    ESLint         |    Prettier        |    Hadolint        |    Jest & Vitest (>80%)       |
+|    Gitleaks       |    ESLint         |    Prettier        |    Hadolint        |    Jest & Vitest       |
 +-------------------+-------------------+--------------------+--------------------+-------------------------------+
 | 6. Static SAST    | 7. Dependency     | 8. Image Build     | 9. Image Scan      | 10. CI Merge Gate             |
 |    SonarCloud     |    Snyk (High/Crit)|    Docker Buildx   |    Trivy (High/Crit)|    All Checks Enforced        |
@@ -65,7 +65,7 @@ The automated CI/CD pipeline enforces 12 distinct, sequential stages. **Stages 1
   - Requires at least one approving peer review from another group member.
   - Requires all 10 pre-merge CI status checks to pass before the merge button is enabled.
 - **Commit History**:
-  - Every team member contributes through atomic, signed commits and pull request discussions.
+  - Every team member contributes through traceable commits and pull request discussions.
 
 ---
 
@@ -125,7 +125,7 @@ Access the local services:
         ▼                                       ▼
   [ Private Subnet AZ-A ]             [ Private Subnet AZ-B ]
    EC2 Instance (Docker)               EC2 Instance (Docker)
-   ├── Frontend (8080)                 ├── Frontend (8080)
+   ├── Frontend (80:8080)                 ├── Frontend (80:8080)
    └── Backend (5000)                  └── Backend (5000)
         │                                       │
         └───────────────────┬───────────────────┘
@@ -133,11 +133,11 @@ Access the local services:
               [ PostgreSQL Database Layer ]
 ```
 
-- **Multi-AZ VPC**: Deployed across `us-east-1a` and `us-east-1b` with public and private subnets.
+- **Multi-AZ VPC**: Deployed across `ap-southeast-2a` and `ap-southeast-2b` with public and private subnets.
 - **Private Subnet Isolation**: EC2 instances reside strictly in private subnets with no public IPs.
-- **Application Load Balancer (ALB)**: Exposes port 80/443 to the internet and routes `/` to frontend and `/api/*`, `/health` to backend target groups.
+- **Application Load Balancer (ALB)**: Exposes HTTP port 80 to the internet and routes `/` to frontend and `/api/*`, `/health` to backend target groups.
 - **Zero Open SSH**: Port 22 is completely closed. Access is managed via AWS SSM Session Manager.
-- **Auto Scaling Group (ASG)**: Min 2, Desired 2, Max 6 instances with Target Tracking Scaling on Average CPU (50%).
+- **Auto Scaling Group (ASG)**: Min 2, Desired 2, Max 4 instances with Target Tracking Scaling on Average CPU (50%).
 
 ---
 
@@ -148,8 +148,8 @@ Access the local services:
   - Active ASG In-Service Instances across Availability Zones
   - Target 5XX Error Rates & UnHealthy Host Count
 - **Alarms with SNS Notifications**:
-  - `devsecops-prod-UnhealthyHostCount`: Fires if any instance target becomes unhealthy.
-  - `devsecops-prod-High5XXErrorRate`: Fires if 5XX errors exceed 5 in a 1-minute period.
+  - `cloudpulse-backend-unhealthy`: Fires if any instance target becomes unhealthy.
+  - `cloudpulse-target-errors`: Fires if 5XX errors reach 5 in a 1-minute period.
 
 ---
 
@@ -159,16 +159,17 @@ Access the local services:
 ```bash
 aws cloudformation deploy \
   --template-file infrastructure/cloudformation/devsecops-infrastructure.yml \
-  --stack-name devsecops-prod-stack \
+  --stack-name cloudpulse-production \
   --parameter-overrides \
-    EnvironmentName=devsecops-prod \
+
     OperatorEmail=your-email@example.com \
   --capabilities CAPABILITY_IAM \
-  --region us-east-1
+  --region ap-southeast-2
 ```
 
 ### Step 2: Configure GitHub Repository Secrets
 Under **Settings -> Secrets and variables -> Actions**, add:
+- `AWS_CI_ROLE_ARN`: OIDC role for publishing verified images to ECR.
 - `AWS_DEPLOYMENT_ROLE_ARN`: ARN of the GitHub OIDC deployment IAM role.
 - `ALB_DNS_NAME`: DNS name of the created Application Load Balancer.
 - `SNYK_TOKEN`: Snyk API authentication token.
@@ -185,11 +186,11 @@ To eliminate all cloud resources and avoid ongoing AWS costs:
 
 ```bash
 # Delete CloudFormation Stack (deletes ALB, ASG, Launch Template, SGs, NAT GW, VPC)
-aws cloudformation delete-stack --stack-name devsecops-prod-stack --region us-east-1
+aws cloudformation delete-stack --stack-name cloudpulse-production --region ap-southeast-2
 
 # Delete ECR repositories if created
-aws ecr delete-repository --repository-name devsecops-backend --force --region us-east-1
-aws ecr delete-repository --repository-name devsecops-frontend --force --region us-east-1
+aws ecr delete-repository --repository-name devsecops-backend --force --region ap-southeast-2
+aws ecr delete-repository --repository-name devsecops-frontend --force --region ap-southeast-2
 ```
 
 ---
@@ -206,3 +207,48 @@ aws ecr delete-repository --repository-name devsecops-frontend --force --region 
 
 ## 11. Evaluation & Demo Runbook
 For step-by-step AWS OIDC setup, ECR creation, k6 load testing, SSM Session Manager access, and submission proof instructions, see [`EVALUATION_CHECKLIST.md`](EVALUATION_CHECKLIST.md).
+
+
+### Actual AWS deployment configuration
+
+- Region: ap-southeast-2 (Sydney).
+- VPC: 10.0.0.0/16.
+- Public subnets: 10.0.1.0/24 and 10.0.2.0/24.
+- Private subnets: 10.0.10.0/24 and 10.0.20.0/24.
+- EC2 instance type: t3.small.
+- ASG capacity: minimum 2, desired 2, maximum 4.
+- CPU target tracking: 50 percent.
+- Database: private, encrypted Amazon RDS PostgreSQL.
+- Public traffic enters through the HTTP load balancer.
+- EC2 accepts ports 80 and 5000 from the ALB only.
+- PostgreSQL port 5432 accepts traffic from the application security group.
+- A NAT gateway provides outbound access for private instances.
+- The application tier spans two availability zones. RDS and the NAT gateway are single-AZ cost-saving choices for this lab.
+- EC2 bootstrap uses an explicitly versioned ECR image and generates a production Docker Compose configuration.
+- Database credentials are retrieved from AWS Secrets Manager.
+- The active release is stored in SSM Parameter Store at /devsecops/app/current_version.
+
+### Deployment prerequisites
+
+Before creating the CloudFormation stack, create both immutable ECR repositories, publish security-verified initial images and initialize the SSM release parameter. Configure the separate CI and deployment OIDC roles. Confirm the SNS email subscription after stack creation.
+
+Live application: http://cloudpulse-alb-1804297585.ap-southeast-2.elb.amazonaws.com
+
+### Verified evaluation results
+
+- Successful automated deployments through GitHub Actions.
+- Manual rollback from v1.68.2 to v1.61.2 and successful restoration.
+- EC2 self-healing with 24 successful sampled health checks and zero failures.
+- Load test: 7,200 successful HTTP requests and zero failures.
+- Capacity increased automatically from two to four instances and returned to two after load removal.
+- Request-based target tracking at 180 requests per target per minute was used for the controlled scaling demonstration.
+- CloudWatch detected unhealthy targets and successfully invoked SNS.
+- PR #32 demonstrates a synthetic credential being rejected by Gitleaks.
+
+### CI and monitoring notes
+
+SonarCloud analysis is enforced on main and pull requests. Independent feature-branch analysis is subject to the SonarCloud subscription limitation.
+
+CloudWatch monitors request rate, response latency, HTTP errors, CPU, memory, ASG capacity and unhealthy targets. Service logs are centralized in /cloudpulse/frontend and /cloudpulse/backend.
+
+Keep the deployment and evaluation evidence available until grading is complete.
