@@ -2,9 +2,15 @@ name: DevSecOps 12-Stage Pipeline
 
 on:
   push:
-    branches: [ main, 'feature/**', 'fix/**' ]
+    branches: [main]
   pull_request:
-    branches: [ main ]
+    branches: [main]
+    types: [opened, synchronize, reopened]
+
+
+concurrency:
+  group: ${{ github.ref == 'refs/heads/main' && 'cloudpulse-production' || format('cloudpulse-ci-{0}', github.run_id) }}
+  cancel-in-progress: false
 
 permissions:
   id-token: write   # Required for AWS OIDC authentication
@@ -13,7 +19,7 @@ permissions:
   security-events: write
 
 env:
-  AWS_REGION: us-east-1
+  AWS_REGION: ap-southeast-2
   ECR_BACKEND_REPO: devsecops-backend
   ECR_FRONTEND_REPO: devsecops-frontend
   ASG_NAME: devsecops-asg
@@ -178,14 +184,17 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: code-coverage-reports
-          path: coverage-artifacts/
+          path: .
 
       - name: SonarCloud Scan
-        uses: SonarSource/sonarcloud-github-action@master
+        uses: SonarSource/sonarqube-scan-action@v8.3.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-        continue-on-error: true # Allows local dry-runs when SonarCloud token is not yet provisioned
+        with:
+          args: >
+            -Dsonar.qualitygate.wait=true
+            -Dsonar.qualitygate.timeout=300
 
   # ============================================================================
   # STAGE 7: Dependency Vulnerability Scanning with Snyk
@@ -194,35 +203,44 @@ jobs:
     name: "Stage 7: Snyk Dependency Vulnerability Scan"
     runs-on: ubuntu-latest
     needs: [stage-6-static-analysis]
+
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
 
-      - name: Set up Node.js 20.x
+      - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 20
 
-      - name: Run npm Production Dependency Audit (High/Critical Gate)
+      - name: Install Backend Dependencies
+        working-directory: backend
+        run: npm ci
+
+      - name: Install Frontend Dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Run npm Production Dependency Audit
         run: |
           cd backend && npm audit --omit=dev --audit-level=high
           cd ../frontend && npm audit --omit=dev --audit-level=high
 
+      - name: Set up Snyk CLI
+        uses: snyk/actions/setup@master
+
       - name: Run Snyk on Backend Dependencies
-        uses: snyk/actions/node@master
+        working-directory: backend
         env:
           SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
-        with:
-          args: --severity-threshold=high --file=backend/package.json
-        continue-on-error: true
+        run: snyk test --severity-threshold=high
 
       - name: Run Snyk on Frontend Dependencies
-        uses: snyk/actions/node@master
+        working-directory: frontend
         env:
           SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
-        with:
-          args: --severity-threshold=high --file=frontend/package.json
-        continue-on-error: true
+        run: snyk test --severity-threshold=high
+
 
   # ============================================================================
   # STAGE 8: Docker Image Build
@@ -292,7 +310,7 @@ jobs:
           input: /tmp/docker-images/backend.tar
           format: 'table'
           exit-code: '1'
-          ignore-unfixed: true
+          ignore-unfixed: false
           vuln-type: 'os,library'
           severity: 'CRITICAL,HIGH'
 
@@ -302,7 +320,7 @@ jobs:
           input: /tmp/docker-images/frontend.tar
           format: 'table'
           exit-code: '1'
-          ignore-unfixed: true
+          ignore-unfixed: false
           vuln-type: 'os,library'
           severity: 'CRITICAL,HIGH'
 
@@ -337,60 +355,151 @@ jobs:
   stage-11-continuous-deployment:
     name: "Stage 11: Push to ECR & Deploy to AWS"
     runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [stage-10-ci-gate-verification]
     outputs:
       image_tag: ${{ steps.prep_tag.outputs.tag }}
       previous_tag: ${{ steps.prev_tag.outputs.tag }}
+
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
 
-      - name: Generate Semantic & SHA Image Tags
+      - name: Generate Version Tag
         id: prep_tag
         run: |
-          SHORT_SHA=$(echo "${{ github.sha }}" | cut -c1-7)
-          TAG="${{ env.SEMVER_VERSION }}-${SHORT_SHA}"
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "Constructed deployment image tag: ${TAG}"
+          TAG="v1.${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
-      - name: Configure AWS Credentials via OIDC (Least Privilege)
+      - name: Download Scanned Docker Images
+        uses: actions/download-artifact@v4
+        with:
+          name: docker-images
+          path: /tmp/docker-images
+
+      - name: Load Scanned Images
+        run: |
+          docker load -i /tmp/docker-images/backend.tar
+          docker load -i /tmp/docker-images/frontend.tar
+
+      - name: Authenticate CI Role via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_CI_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Push Verified Images
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          TAG: ${{ steps.prep_tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          for REPO in "$ECR_BACKEND_REPO" "$ECR_FRONTEND_REPO"; do
+            docker tag "$REPO:$GITHUB_SHA" "$ECR_REGISTRY/$REPO:$TAG"
+            docker tag "$REPO:$GITHUB_SHA" "$ECR_REGISTRY/$REPO:$GITHUB_SHA"
+            docker push "$ECR_REGISTRY/$REPO:$TAG"
+            RELEASE_DIGEST=$(aws ecr batch-get-image \
+              --repository-name "$REPO" \
+              --image-ids imageTag="$TAG" \
+              --query 'images[0].imageId.imageDigest' \
+              --output text)
+
+            SHA_DIGEST=$(aws ecr batch-get-image \
+              --repository-name "$REPO" \
+              --image-ids imageTag="$GITHUB_SHA" \
+              --query 'images[0].imageId.imageDigest' \
+              --output text)
+
+            if [[ "$SHA_DIGEST" == "None" ]]; then
+              docker push "$ECR_REGISTRY/$REPO:$GITHUB_SHA"
+            elif [[ "$SHA_DIGEST" == "$RELEASE_DIGEST" ]]; then
+              echo "Existing immutable SHA tag verified."
+            else
+              echo "Immutable SHA tag digest conflict."
+              exit 1
+            fi
+          done
+
+      - name: Authenticate Deployment Role via OIDC
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ secrets.AWS_DEPLOYMENT_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
-        continue-on-error: true
+          unset-current-credentials: true
 
-      - name: Log in to Amazon ECR
-        id: login-ecr
-        uses: aws-actions/amazon-ecr-login@v2
-        continue-on-error: true
-
-      - name: Build, Tag & Push to ECR (Tag Immutability)
-        env:
-          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry || 'local.registry' }}
-          TAG: ${{ steps.prep_tag.outputs.tag }}
-        run: |
-          if [[ -n "${{ steps.login-ecr.outputs.registry }}" ]]; then
-            docker build -t $ECR_REGISTRY/${{ env.ECR_BACKEND_REPO }}:$TAG -t $ECR_REGISTRY/${{ env.ECR_BACKEND_REPO }}:${{ env.SEMVER_VERSION }} ./backend
-            docker build -t $ECR_REGISTRY/${{ env.ECR_FRONTEND_REPO }}:$TAG -t $ECR_REGISTRY/${{ env.ECR_FRONTEND_REPO }}:${{ env.SEMVER_VERSION }} ./frontend
-            docker push $ECR_REGISTRY/${{ env.ECR_BACKEND_REPO }}:$TAG
-            docker push $ECR_REGISTRY/${{ env.ECR_BACKEND_REPO }}:${{ env.SEMVER_VERSION }}
-            docker push $ECR_REGISTRY/${{ env.ECR_FRONTEND_REPO }}:$TAG
-            docker push $ECR_REGISTRY/${{ env.ECR_FRONTEND_REPO }}:${{ env.SEMVER_VERSION }}
-          else
-            echo "AWS ECR registry not configured. Skipping remote push in dry-run."
-          fi
-
-      - name: Query Previous Image Tag for Safe Rollback Anchor
+      - name: Record Previous Deployment Version
         id: prev_tag
         run: |
-          echo "tag=v1.0.0" >> "$GITHUB_OUTPUT"
+          PREVIOUS_TAG=$(aws ssm get-parameter \
+            --name "/devsecops/app/current_version" \
+            --query "Parameter.Value" \
+            --output text)
+          echo "tag=$PREVIOUS_TAG" >> "$GITHUB_OUTPUT"
 
-      - name: Execute Rolling Deployment Script
+      - name: Execute Rolling Deployment
+        id: rollout
         run: |
-          chmod +x scripts/deploy.sh
-          ./scripts/deploy.sh "${{ steps.prep_tag.outputs.tag }}"
+          bash scripts/deploy.sh "${{ steps.prep_tag.outputs.tag }}"
+
+      - name: Recover Failed Rolling Deployment
+        if: failure() && steps.rollout.outcome == 'failure'
+        env:
+          PREVIOUS_TAG: ${{ steps.prev_tag.outputs.tag }}
+          ALB_URL: ${{ secrets.ALB_DNS_NAME }}
+          AUTO_ROLLBACK: 'false'
+        run: |
+          set -euo pipefail
+
+          : "${PREVIOUS_TAG:?Previous version unavailable}"
+          : "${ALB_URL:?Application URL unavailable}"
+
+          aws ssm put-parameter \
+            --name "/devsecops/app/current_version" \
+            --type String \
+            --value "$PREVIOUS_TAG" \
+            --overwrite
+
+          STATUS=$(aws autoscaling describe-instance-refreshes \
+            --auto-scaling-group-name "$ASG_NAME" \
+            --query 'InstanceRefreshes[0].Status' \
+            --output text)
+
+          case "$STATUS" in
+            Pending|InProgress|Baking)
+              aws autoscaling cancel-instance-refresh \
+                --auto-scaling-group-name "$ASG_NAME" || true
+              ;;
+          esac
+
+          DEADLINE=$((SECONDS + 900))
+
+          while true; do
+            STATUS=$(aws autoscaling describe-instance-refreshes \
+              --auto-scaling-group-name "$ASG_NAME" \
+              --query 'InstanceRefreshes[0].Status' \
+              --output text)
+
+            case "$STATUS" in
+              Pending|InProgress|Baking|Cancelling|RollbackInProgress)
+                if (( SECONDS >= DEADLINE )); then
+                  echo "Existing refresh did not finish."
+                  exit 1
+                fi
+                sleep 15
+                ;;
+              *)
+                break
+                ;;
+            esac
+          done
+
+          bash scripts/rollback.sh "$PREVIOUS_TAG"
+          bash scripts/smoke-test.sh "$ALB_URL" 10 10
+
 
   # ============================================================================
   # STAGE 12: Post-Deployment Smoke Test & Automated Rollback
@@ -399,8 +508,9 @@ jobs:
   stage-12-post-deployment-smoke-test:
     name: "Stage 12: Smoke Test & Automated Rollback"
     runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [stage-11-continuous-deployment]
+
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -410,21 +520,25 @@ jobs:
         with:
           role-to-assume: ${{ secrets.AWS_DEPLOYMENT_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
-        continue-on-error: true
 
-      - name: Execute Smoke Test with Auto-Rollback Trigger
+      - name: Execute Smoke Test
+        id: smoke
         env:
           ALB_URL: ${{ secrets.ALB_DNS_NAME }}
-          PREVIOUS_IMAGE_TAG: ${{ needs.stage-11-continuous-deployment.outputs.previous_tag }}
-          AUTO_ROLLBACK: 'true'
+          AUTO_ROLLBACK: 'false'
         run: |
-          chmod +x scripts/smoke-test.sh
-          chmod +x scripts/rollback.sh
-          if [[ -n "$ALB_URL" ]]; then
-            ./scripts/smoke-test.sh "$ALB_URL" 10 10
-          else
-            echo "ALB_DNS_NAME secret not configured; verifying containerized stack locally via Docker Compose..."
-            trap 'docker compose down -v' EXIT
-            docker compose up -d --build || { docker compose logs; exit 1; }
-            ./scripts/smoke-test.sh "http://localhost:8080" 15 4
-          fi
+          set -euo pipefail
+          : "${ALB_URL:?ALB URL is not configured}"
+          bash scripts/smoke-test.sh "$ALB_URL" 10 10
+
+      - name: Automatically Roll Back Failed Smoke Test
+        if: failure() && steps.smoke.outcome == 'failure'
+        env:
+          PREVIOUS_IMAGE_TAG: ${{ needs.stage-11-continuous-deployment.outputs.previous_tag }}
+          ALB_URL: ${{ secrets.ALB_DNS_NAME }}
+          AUTO_ROLLBACK: 'false'
+        run: |
+          set -euo pipefail
+          : "${PREVIOUS_IMAGE_TAG:?Previous version is unavailable}"
+          bash scripts/rollback.sh "$PREVIOUS_IMAGE_TAG"
+          bash scripts/smoke-test.sh "$ALB_URL" 10 10
