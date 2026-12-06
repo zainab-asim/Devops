@@ -31,6 +31,6 @@
     "vitest": "^4.1.12"
   },
   "optionalDependencies": {
-    "@rollup/wasm-node": "^4.69.0"
+    "@rollup/wasm-node": "^4.69.3"
   }
 }
