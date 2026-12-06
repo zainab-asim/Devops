@@ -27,7 +27,7 @@
     "eslint-plugin-react-hooks": "^5.1.0",
     "jsdom": "^25.0.1",
     "prettier": "^3.4.2",
-    "vite": "^6.4.4",
+    "vite": "^8.4.1",
     "vitest": "^4.1.12"
   },
   "optionalDependencies": {
